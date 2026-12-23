@@ -1418,6 +1418,9 @@ void OpenaiProtocol::HandleLiveWebRtcEvent(const std::string& json)
         return;
     }
     const std::string type = type_item->valuestring;
+    if (type.find(".delta") == std::string::npos) {
+        ESP_LOGI(TAG, "Live event: %s", type.c_str());
+    }
 
     auto append_transcript = [](std::string& target, cJSON* delta) {
         if (cJSON_IsString(delta) && delta->valuestring) {
