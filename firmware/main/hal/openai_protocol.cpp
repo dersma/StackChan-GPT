@@ -1214,7 +1214,7 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     cJSON_AddStringToObject(session, "instructions", build_system_prompt(cfg, true).c_str());
     cJSON* audio     = cJSON_CreateObject();
     cJSON* out_audio = cJSON_CreateObject();
-    cJSON_AddStringToObject(out_audio, "voice", realtime_voice(cfg.ttsVoice).c_str());
+    cJSON_AddStringToObject(out_audio, "voice", realtime_voice(cfg.ttsVoice));
     cJSON_AddItemToObject(audio, "output", out_audio);
     cJSON_AddItemToObject(session, "audio", audio);
     cJSON_AddBoolToObject(session, "store", false);

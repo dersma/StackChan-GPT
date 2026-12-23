@@ -411,7 +411,7 @@ int LiveWebRtcClient::WebrtcEvent(esp_webrtc_event_t* event, void* ctx)
                 esp_peer_data_channel_cfg_t dc = {};
                 dc.type                        = ESP_PEER_DATA_CHANNEL_RELIABLE;
                 dc.ordered                     = true;
-                dc.label                       = "oai-events";
+                dc.label                       = const_cast<char*>("oai-events");
                 err                            = esp_peer_create_data_channel(peer, &dc);
             }
             if (err) {
