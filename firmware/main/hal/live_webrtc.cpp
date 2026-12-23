@@ -162,6 +162,7 @@ void LiveWebRtcClient::MarkFailed(const std::string& error)
     }
     if (!was_failed) {
         ESP_LOGE(TAG, "%s", error.c_str());
+        LogHeap("mark_failed");
     }
     SetStatusBit(kFailed);
 }
@@ -406,6 +407,7 @@ int LiveWebRtcClient::CustomData(esp_webrtc_custom_data_via_t via, uint8_t* data
         contains("\"session.updated\"")) {
         if (!self->session_started_.exchange(true)) {
             ESP_LOGI(TAG, "GPT-Live WebRTC session started");
+            LogHeap("session_started_dc");
         }
         self->SetStatusBit(kStarted);
     }
@@ -424,6 +426,8 @@ int LiveWebRtcClient::WebrtcEvent(esp_webrtc_event_t* event, void* ctx)
     if (!self || !event) {
         return 0;
     }
+    ESP_LOGI(TAG, "WebRTC transport event %d", static_cast<int>(event->type));
+    LogHeap("webrtc_event");
     switch (event->type) {
         case ESP_WEBRTC_EVENT_DATA_CHANNEL_CONNECTED: {
             ESP_LOGI(TAG, "Data channel connected, creating oai-events channel");
@@ -609,7 +613,9 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
         return 0;
     }
     self->last_output_us_.store(esp_timer_get_time());
-    self->have_rendered_audio_.store(true);
+    if (!self->have_rendered_audio_.exchange(true)) {
+        LogHeap("first_render_write");
+    }
     self->output_started_flag_.store(true);
     self->output_frames_.fetch_add(1);
 
@@ -981,7 +987,12 @@ void LiveWebRtcClient::ControlTask()
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
+    int64_t next_heap_log_us = esp_timer_get_time() + 500000;
     while (!stop_requested_.load()) {
+        if (esp_timer_get_time() >= next_heap_log_us) {
+            LogHeap("loop");
+            next_heap_log_us += 1000000;
+        }
         std::string offer;
         bool has_offer = false;
         {
