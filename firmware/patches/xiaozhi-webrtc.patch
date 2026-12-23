@@ -77,16 +77,3 @@ index c1832b4f..720bee4b 100644
      // Testing records up to AUDIO_TESTING_MAX_DURATION_MS, then swaps into the
      // decode queue. Both queues must share this capacity so swap() is valid.
      static constexpr size_t kAudioTestingPacketCapacity =
-diff --git a/main/idf_component.yml b/main/idf_component.yml
-index 2c858203..0e9f2a1e 100644
---- a/main/idf_component.yml
-+++ b/main/idf_component.yml
-@@ -39,7 +39,7 @@ dependencies:
-     - if: target not in [esp32]
-   78/xiaozhi-fonts: ~2.0.0
-   espressif/led_strip: ~3.0.3
--  espressif/esp_codec_dev: ~1.6.2
-+  espressif/esp_codec_dev: ~2.0.0-beta1
-   espressif/esp-sr: ==2.4.7
-   espressif/button: ~4.2.1
-   espressif/knob: ^1.1.0

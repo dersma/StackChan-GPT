@@ -1,7 +1,47 @@
+import io
 import os
+import re
 import subprocess
 import json
 import shutil
+import urllib.request
+import zipfile
+
+# esp_capture 1.0.4 matches the WebRTC stack pinned by stack-chan-go. Its
+# manifest asks for esp_codec_dev 2.x, but the capture code only uses the
+# stable open/read/close API available in StackChan-GPT's 1.6.x.
+COMPONENT_ARCHIVES = [
+    (
+        "esp_capture",
+        "https://components-file.espressif.com/components/espressif/esp_capture/1.0.4/espressif__esp_capture-v1.0.4.zip",
+    ),
+]
+
+
+def fetch_component_archive(name, url):
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    destination = os.path.join(script_dir, "components", name)
+    if os.path.isdir(destination):
+        shutil.rmtree(destination)
+    with urllib.request.urlopen(url, timeout=60) as response:
+        archive = zipfile.ZipFile(io.BytesIO(response.read()))
+    skipped = ("examples/", "test_apps/", "docs/")
+    for member in archive.infolist():
+        if member.is_dir() or member.filename.startswith(skipped):
+            continue
+        if member.filename.endswith(("README.md", "README_CN.md", "Doxyfile")):
+            continue
+        archive.extract(member, destination)
+    manifest_path = os.path.join(destination, "idf_component.yml")
+    with open(manifest_path, "r", encoding="utf-8") as manifest_file:
+        manifest_text = manifest_file.read()
+    manifest_text = re.sub(
+        r"(espressif/esp_codec_dev:\s*\n\s*version:\s*)\S+",
+        r"\g<1>~1.6.2",
+        manifest_text,
+    )
+    with open(manifest_path, "w", encoding="utf-8") as manifest_file:
+        manifest_file.write(manifest_text)
 
 
 def apply_repo_patch(path, patch_path):
@@ -92,6 +132,20 @@ def fetch_dependencies():
             if os.path.isdir(destination):
                 shutil.rmtree(destination)
             shutil.copytree(source, destination)
+            # av_render's I2S helper only uses the stable esp_codec_dev API.
+            if component == "av_render":
+                manifest_path = os.path.join(destination, "idf_component.yml")
+                with open(manifest_path, "r", encoding="utf-8") as manifest_file:
+                    manifest_text = manifest_file.read()
+                manifest_text = re.sub(
+                    r"(espressif/esp_codec_dev:\s*)\S+",
+                    r'\g<1>"~1.6.2"',
+                    manifest_text,
+                )
+                with open(manifest_path, "w", encoding="utf-8") as manifest_file:
+                    manifest_file.write(manifest_text)
+    for name, url in COMPONENT_ARCHIVES:
+        fetch_component_archive(name, url)
 
 
 if __name__ == "__main__":

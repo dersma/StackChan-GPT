@@ -49,7 +49,7 @@ dependencies:
     - if: target not in [esp32]
   78/xiaozhi-fonts: ~2.0.0
   espressif/led_strip: ~3.0.2
-  espressif/esp_codec_dev: ~2.0.0-beta1
+  espressif/esp_codec_dev: ~1.6.2
   espressif/esp-sr: ==2.4.7
   espressif/button: ~4.1.5
   espressif/knob: ^1.0.0
