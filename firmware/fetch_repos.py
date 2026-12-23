@@ -1,7 +1,6 @@
 import os
 import subprocess
 import json
-import re
 import shutil
 
 
@@ -93,19 +92,6 @@ def fetch_dependencies():
             if os.path.isdir(destination):
                 shutil.rmtree(destination)
             shutil.copytree(source, destination)
-            # av_render only uses the stable esp_codec_dev playback API; keep
-            # StackChan-GPT's pinned esp_codec_dev 1.6.x instead of pulling 2.x.
-            if component == "av_render":
-                manifest_path = os.path.join(destination, "idf_component.yml")
-                with open(manifest_path, "r", encoding="utf-8") as manifest_file:
-                    manifest_text = manifest_file.read()
-                manifest_text = re.sub(
-                    r'espressif/esp_codec_dev:\s*"\^2\.0\.0-beta1"',
-                    'espressif/esp_codec_dev: "~1.6.2"',
-                    manifest_text,
-                )
-                with open(manifest_path, "w", encoding="utf-8") as manifest_file:
-                    manifest_file.write(manifest_text)
 
 
 if __name__ == "__main__":

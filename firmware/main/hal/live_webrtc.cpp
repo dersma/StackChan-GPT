@@ -334,7 +334,10 @@ int LiveWebRtcClient::SignalStart(esp_peer_signaling_cfg_t* cfg,
     if (!cfg || !cfg->extra_cfg || !handle) {
         return ESP_PEER_ERR_INVALID_ARG;
     }
-    auto* self = static_cast<LiveWebRtcClient*>(cfg->extra_cfg);
+    auto* self = *static_cast<LiveWebRtcClient**>(cfg->extra_cfg);
+    if (!self) {
+        return ESP_PEER_ERR_INVALID_ARG;
+    }
     self->signal_cfg_ = *cfg;
     *handle = self;
     esp_peer_signaling_ice_info_t ice = {};
@@ -895,6 +898,9 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("Default WebRTC peer implementation unavailable");
             goto finish;
         }
+        // esp_webrtc copies extra_cfg bytes; store the client pointer itself in
+        // that copied block (same convention as stack-chan-go).
+        LiveWebRtcClient* self_ptr = this;
         esp_webrtc_cfg_t cfg                          = {};
         cfg.peer_cfg.audio_info.codec                 = ESP_PEER_AUDIO_CODEC_OPUS;
         cfg.peer_cfg.audio_info.sample_rate           = kCaptureRate;
@@ -908,8 +914,8 @@ void LiveWebRtcClient::ControlTask()
         cfg.peer_cfg.ctx                              = this;
         cfg.peer_cfg.extra_cfg                        = &peer_default_cfg_;
         cfg.peer_cfg.extra_size                       = sizeof(peer_default_cfg_);
-        cfg.signaling_cfg.extra_cfg                   = this;
-        cfg.signaling_cfg.extra_size                  = sizeof(this);
+        cfg.signaling_cfg.extra_cfg                   = &self_ptr;
+        cfg.signaling_cfg.extra_size                  = sizeof(self_ptr);
         cfg.peer_impl                                 = peer_impl;
         cfg.signaling_impl                            = &kSignalingImpl;
 
