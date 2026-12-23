@@ -77,8 +77,10 @@ void CaptureScheduler(const char* name, esp_capture_thread_schedule_cfg_t* cfg)
         cfg->priority = 15;
         cfg->core_id  = 0;
     } else if (strcmp(name, "aenc_0") == 0) {
+        // Opus encoder needs the larger stack; keep it in PSRAM so internal
+        // SRAM remains available for DMA, TLS and the capture task.
         cfg->stack_size   = 28 * 1024;
-        cfg->stack_in_ext = false;
+        cfg->stack_in_ext = true;
         cfg->priority     = 19;
         cfg->core_id      = 1;
     }

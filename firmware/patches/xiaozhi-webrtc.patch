@@ -1,8 +1,21 @@
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
-index 0972f626..2968684a 100644
+index 0972f626..267e5590 100644
 --- a/main/audio/audio_service.cc
 +++ b/main/audio/audio_service.cc
-@@ -89,6 +89,15 @@ void AudioService::Initialize(AudioCodec* codec) {
+@@ -51,6 +51,12 @@ AudioService::~AudioService() {
+ 
+ void AudioService::Initialize(AudioCodec* codec) {
+     codec_ = codec;
++    ESP_LOGI(TAG, "AudioService memory: free=%u largest=%u dma_free=%u dma_largest=%u psram=%u",
++             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
++             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
++             heap_caps_get_free_size(MALLOC_CAP_DMA),
++             heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
++             heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+     codec_->Start();
+ 
+     esp_opus_dec_cfg_t opus_dec_cfg =
+@@ -89,6 +95,15 @@ void AudioService::Initialize(AudioCodec* codec) {
      audio_engine_ = std::make_unique<LiteAudioEngine>();
  #endif
      audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
@@ -18,7 +31,7 @@ index 0972f626..2968684a 100644
          PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
      });
      audio_engine_->OnVadStateChange([this](bool speaking) {
-@@ -373,10 +382,14 @@ void AudioService::AudioOutputTask() {
+@@ -373,10 +388,14 @@ void AudioService::AudioOutputTask() {
              }
              // Pre-buffer ~700 ms of actual PCM samples (16800 samples @ 24 kHz) or until the
              // stream finishes downloading so initial Wi-Fi/TLS bursts never underrun I2S DMA.
@@ -36,7 +49,7 @@ index 0972f626..2968684a 100644
                         (playback_stream_complete_ && audio_decode_queue_.empty() && !decode_in_flight_.load());
              });
              if (service_stopped_.load()) {
-@@ -803,6 +816,16 @@ void AudioService::NotifyStreamComplete() {
+@@ -803,6 +822,16 @@ void AudioService::NotifyStreamComplete() {
      audio_queue_cv_.notify_all();
  }
  
