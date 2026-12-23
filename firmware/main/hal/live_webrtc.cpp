@@ -910,7 +910,8 @@ void LiveWebRtcClient::ControlTask()
         .send_msg  = &LiveWebRtcClient::SignalSend,
         .stop      = &LiveWebRtcClient::SignalStop,
     };
-    bool audio_ready = false;
+    bool audio_ready          = false;
+    int64_t next_heap_log_us  = 0;
     LogHeap("control_task_entry");
     if (!SetupAudio()) {
         MarkFailed("Audio pipeline setup failed");
@@ -987,7 +988,7 @@ void LiveWebRtcClient::ControlTask()
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
-    int64_t next_heap_log_us = esp_timer_get_time() + 500000;
+    next_heap_log_us = esp_timer_get_time() + 500000;
     while (!stop_requested_.load()) {
         if (esp_timer_get_time() >= next_heap_log_us) {
             LogHeap("loop");
