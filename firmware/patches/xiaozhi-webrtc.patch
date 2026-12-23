@@ -1,5 +1,5 @@
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
-index 0972f626..267e5590 100644
+index 0972f626..a118604e 100644
 --- a/main/audio/audio_service.cc
 +++ b/main/audio/audio_service.cc
 @@ -51,6 +51,12 @@ AudioService::~AudioService() {
@@ -31,7 +31,39 @@ index 0972f626..267e5590 100644
          PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
      });
      audio_engine_->OnVadStateChange([this](bool speaking) {
-@@ -373,10 +388,14 @@ void AudioService::AudioOutputTask() {
+@@ -127,23 +142,25 @@ void AudioService::Start() {
+     esp_timer_start_periodic(audio_power_timer_, 1000000);
+ 
+ #if CONFIG_USE_AUDIO_PROCESSOR
+-    /* Start the audio input task */
+-    xTaskCreatePinnedToCore(
++    /* Start the audio input task above lwIP/WebRTC work, with its stack in PSRAM to keep internal SRAM for network buffers. */
++    xTaskCreatePinnedToCoreWithCaps(
+         [](void* arg) {
+             AudioService* audio_service = (AudioService*)arg;
+             audio_service->AudioInputTask();
+             vTaskDelete(NULL);
+         },
+-        "audio_input", 2048 * 3, this, 8, &audio_input_task_handle_, 0);
++        "audio_input", 2048 * 3, this, 19, &audio_input_task_handle_, 0,
++        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+ 
+-    /* Start the audio output task at high real-time priority on Core 1 so TLS/JSON/LVGL never preempt I2S DMA */
+-    xTaskCreatePinnedToCore(
++    /* Start the audio output task at high real-time priority on Core 1 so TLS/WebRTC never preempt I2S DMA. */
++    xTaskCreatePinnedToCoreWithCaps(
+         [](void* arg) {
+             AudioService* audio_service = (AudioService*)arg;
+             audio_service->AudioOutputTask();
+             vTaskDelete(NULL);
+         },
+-        "audio_output", 2048 * 2, this, 9, &audio_output_task_handle_, 1);
++        "audio_output", 2048 * 2, this, 20, &audio_output_task_handle_, 1,
++        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+ #else
+     /* Start the audio input task */
+     xTaskCreate(
+@@ -373,10 +390,14 @@ void AudioService::AudioOutputTask() {
              }
              // Pre-buffer ~700 ms of actual PCM samples (16800 samples @ 24 kHz) or until the
              // stream finishes downloading so initial Wi-Fi/TLS bursts never underrun I2S DMA.
@@ -49,7 +81,7 @@ index 0972f626..267e5590 100644
                         (playback_stream_complete_ && audio_decode_queue_.empty() && !decode_in_flight_.load());
              });
              if (service_stopped_.load()) {
-@@ -803,6 +822,16 @@ void AudioService::NotifyStreamComplete() {
+@@ -803,6 +824,16 @@ void AudioService::NotifyStreamComplete() {
      audio_queue_cv_.notify_all();
  }
  
@@ -90,3 +122,27 @@ index c1832b4f..720bee4b 100644
      // Testing records up to AUDIO_TESTING_MAX_DURATION_MS, then swaps into the
      // decode queue. Both queues must share this capacity so swap() is valid.
      static constexpr size_t kAudioTestingPacketCapacity =
+diff --git a/main/audio/engines/afe_audio_engine.cc b/main/audio/engines/afe_audio_engine.cc
+index 9af2c67a..1dd165e4 100644
+--- a/main/audio/engines/afe_audio_engine.cc
++++ b/main/audio/engines/afe_audio_engine.cc
+@@ -220,14 +220,16 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+         return false;
+     }
+ 
+-    processing_task_ = xTaskCreateStatic(
++    // Keep AFE processing above lwIP/WebRTC tasks so network bursts cannot
++    // overflow the FEED ring buffer and drop microphone frames.
++    processing_task_ = xTaskCreateStaticPinnedToCore(
+         [](void* arg) {
+             auto* engine = static_cast<AfeAudioEngine*>(arg);
+             engine->ProcessingTask();
+             vTaskDelete(nullptr);
+         },
+-        "audio_afe", kProcessingTaskStackSize, this, 3, processing_task_stack_,
+-        processing_task_buffer_);
++        "audio_afe", kProcessingTaskStackSize, this, 19, processing_task_stack_,
++        processing_task_buffer_, 0);
+     if (processing_task_ == nullptr) {
+         ESP_LOGE(TAG, "Failed to create AFE processing task, internal free=%u largest=%u",
+                  heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

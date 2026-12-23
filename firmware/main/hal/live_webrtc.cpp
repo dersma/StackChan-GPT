@@ -72,10 +72,15 @@ void ThreadScheduler(const char* name, media_lib_thread_cfg_t* cfg)
         cfg->priority   = 15;
         cfg->core_id    = 0;
     } else if (strcmp(name, "pc_send") == 0) {
-        cfg->priority = 19;
-        cfg->core_id  = 1;
+        cfg->stack_size = 8 * 1024;
+        cfg->priority   = 19;
+        cfg->core_id    = 1;
     } else if (strcmp(name, "ARender") == 0) {
-        cfg->priority = 20;
+        // RenderWrite pushes into AudioService (resampler + std::vector), which
+        // needs more than media_lib's 4KB default stack.
+        cfg->stack_size = 16 * 1024;
+        cfg->priority   = 20;
+        cfg->core_id    = 0;
     } else if (strcmp(name, "start") == 0) {
         cfg->stack_size = 6 * 1024;
     }
@@ -613,16 +618,24 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
         return 0;
     }
     self->last_output_us_.store(esp_timer_get_time());
-    if (!self->have_rendered_audio_.exchange(true)) {
+    const bool first_render = !self->have_rendered_audio_.exchange(true);
+    if (first_render) {
         LogHeap("first_render_write");
     }
     self->output_started_flag_.store(true);
-    self->output_frames_.fetch_add(1);
+    const uint32_t frame_index = self->output_frames_.fetch_add(1) + 1;
 
     std::vector<int16_t> pcm(samples);
     std::memcpy(pcm.data(), frame->data, samples * sizeof(int16_t));
     auto& audio_svc = Application::GetInstance().GetAudioService();
     audio_svc.PushPcmToPlaybackQueue(std::move(pcm), kCaptureRate, false);
+    if (first_render) {
+        ESP_LOGI(TAG, "ARender stack high-water mark: %u words",
+                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    } else if (frame_index == 250) {
+        ESP_LOGI(TAG, "ARender stack high-water mark after 250 frames: %u words",
+                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    }
     return 0;
 }
 
@@ -988,11 +1001,11 @@ void LiveWebRtcClient::ControlTask()
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
-    next_heap_log_us = esp_timer_get_time() + 500000;
+    next_heap_log_us = esp_timer_get_time() + 1000000;
     while (!stop_requested_.load()) {
         if (esp_timer_get_time() >= next_heap_log_us) {
             LogHeap("loop");
-            next_heap_log_us += 1000000;
+            next_heap_log_us = esp_timer_get_time() + 1000000;
         }
         std::string offer;
         bool has_offer = false;

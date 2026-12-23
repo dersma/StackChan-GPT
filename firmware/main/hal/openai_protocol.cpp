@@ -1275,7 +1275,7 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     }
     ESP_LOGI(TAG, "Connecting GPT-Live WebRTC: %s/live/sessions", cfg.baseUrl.c_str());
     live_webrtc_active_ = true;
-    if (!raw->WaitStarted(8000)) {
+    if (!raw->WaitStarted(15000)) {
         out_error = raw->LastError();
         if (out_error.empty()) {
             out_error = "GPT-Live WebRTC session startup timeout";
