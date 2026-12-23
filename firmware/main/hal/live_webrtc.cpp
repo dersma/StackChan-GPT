@@ -7,6 +7,7 @@
  * (Apache-2.0, Copyright 2026 Shinya Ishikawa).
  */
 #include "live_webrtc.h"
+#include "debug_prompt_pcm.h"
 
 #include <application.h>
 #include <audio_service.h>
@@ -558,6 +559,28 @@ esp_capture_err_t LiveWebRtcClient::SourceRead(esp_capture_audio_src_if_t* sourc
     self->next_capture_us_ += static_cast<int64_t>(samples) * 1000000 / kCaptureRate;
 
     auto* out = reinterpret_cast<int16_t*>(frame->data);
+    static bool debug_prompt_started = false;
+    static size_t debug_prompt_pos   = 0;
+    if (!debug_prompt_started && self->session_started_.load() && self->data_channel_open_.load()) {
+        debug_prompt_started = true;
+        ESP_LOGI(TAG, "Injecting debug prompt PCM (%u samples)",
+                 static_cast<unsigned>(kDebugPromptSamples));
+    }
+    if (debug_prompt_started && debug_prompt_pos < kDebugPromptSamples) {
+        const size_t remaining = kDebugPromptSamples - debug_prompt_pos;
+        const size_t copy      = std::min(samples, remaining);
+        std::memcpy(out, &kDebugPromptPcm[debug_prompt_pos], copy * sizeof(int16_t));
+        if (copy < samples) {
+            std::memset(out + copy, 0, (samples - copy) * sizeof(int16_t));
+        }
+        debug_prompt_pos += copy;
+        frame->pts = self->capture_pts_ / 16;
+        self->capture_pts_ += static_cast<uint32_t>(samples);
+        if (debug_prompt_pos >= kDebugPromptSamples) {
+            ESP_LOGI(TAG, "Debug prompt injection finished");
+        }
+        return ESP_CAPTURE_ERR_OK;
+    }
     size_t copied = 0;
     {
         std::lock_guard<std::mutex> lock(self->capture_mutex_);
