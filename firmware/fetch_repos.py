@@ -1,6 +1,7 @@
 import os
 import subprocess
 import json
+import re
 import shutil
 
 
@@ -98,9 +99,10 @@ def fetch_dependencies():
                 manifest_path = os.path.join(destination, "idf_component.yml")
                 with open(manifest_path, "r", encoding="utf-8") as manifest_file:
                     manifest_text = manifest_file.read()
-                manifest_text = manifest_text.replace(
-                    'espressif/esp_codec_dev: "^2.0.0-beta1"',
+                manifest_text = re.sub(
+                    r'espressif/esp_codec_dev:\s*"\^2\.0\.0-beta1"',
                     'espressif/esp_codec_dev: "~1.6.2"',
+                    manifest_text,
                 )
                 with open(manifest_path, "w", encoding="utf-8") as manifest_file:
                     manifest_file.write(manifest_text)
