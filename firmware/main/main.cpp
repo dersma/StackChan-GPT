@@ -10,12 +10,17 @@
 #include <apps/apps.h>
 #include <hal/hal.h>
 #include <hal/hal_toggles.h>
+#include <media_lib_adapter.h>
 
 using namespace mooncake;
 using namespace smooth_ui_toolkit;
 
 extern "C" void app_main(void)
 {
+    // Register the media_lib OS/memory adapter before AudioService opens its
+    // Opus codecs and resamplers (esp_audio_codec 2.5 allocates via media_lib).
+    media_lib_add_default_adapter();
+
     // Setup logger
     mclog::set_level(mclog::level_info);
     mclog::set_time_format(mclog::time_format_unix_milliseconds);
