@@ -15,6 +15,7 @@
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <freertos/task.h>
 
 #include <esp_audio_dec_default.h>
@@ -48,6 +49,16 @@ std::string json_to_string(cJSON* root)
     std::string out(str ? str : "{}");
     if (str) cJSON_free(str);
     return out;
+}
+
+void LogHeap(const char* stage)
+{
+    ESP_LOGI(TAG, "Heap %s: int_free=%u int_largest=%u int_min=%u dma_free=%u psram_free=%u", stage,
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
 void ThreadScheduler(const char* name, media_lib_thread_cfg_t* cfg)
@@ -212,14 +223,23 @@ bool LiveWebRtcClient::Start(const std::string& api_key, const std::string& base
     }
     task_exited_ = false;
     running_     = true;
-    if (xTaskCreatePinnedToCore(&LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 6, &task_, 1) !=
-        pdPASS) {
+    // The transport task talks HTTP/TLS and waits on WebRTC callbacks; it does
+    // not touch flash, so its stack can live in PSRAM and leave internal RAM
+    // for lwIP, DMA and TLS bookkeeping.
+    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
+        &LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 6, &task_, 1,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (created != pdPASS) {
+        created = xTaskCreatePinnedToCore(&LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 6, &task_, 1);
+    }
+    if (created != pdPASS) {
         running_     = false;
         task_exited_ = true;
         task_        = nullptr;
         ESP_LOGE(TAG, "Failed to create live_rtc task");
         return false;
     }
+    LogHeap("live_rtc_started");
     return true;
 }
 
@@ -726,6 +746,7 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
                                        int& status, std::string& out_error)
 {
     std::string url = base_url_ + "/live/sessions";
+    LogHeap("http_before_init");
     esp_http_client_config_t config = {};
     config.url                      = url.c_str();
     config.method                   = HTTP_METHOD_POST;
@@ -737,6 +758,7 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         out_error = "HTTP init failed";
         return false;
     }
+    LogHeap("http_after_init");
     std::string auth_header = "Bearer " + api_key_;
     esp_http_client_set_header(client, "Authorization", auth_header.c_str());
     esp_http_client_set_header(client, "Content-Type", "application/json");
@@ -746,6 +768,7 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         esp_http_client_cleanup(client);
         return false;
     }
+    LogHeap("http_after_open");
     size_t sent = 0;
     while (sent < body.size()) {
         int written = esp_http_client_write(client, body.data() + sent,
@@ -758,8 +781,10 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         }
         sent += static_cast<size_t>(written);
     }
+    LogHeap("http_before_headers");
     esp_http_client_fetch_headers(client);
     status = esp_http_client_get_status_code(client);
+    LogHeap("http_after_headers");
     response.clear();
     char buf[2048];
     while (true) {
@@ -880,11 +905,13 @@ void LiveWebRtcClient::ControlTask()
         .stop      = &LiveWebRtcClient::SignalStop,
     };
     bool audio_ready = false;
+    LogHeap("control_task_entry");
     if (!SetupAudio()) {
         MarkFailed("Audio pipeline setup failed");
         goto finish;
     }
     audio_ready = true;
+    LogHeap("audio_setup_done");
     {
         peer_default_cfg_                            = {};
         peer_default_cfg_.agent_recv_timeout         = 500;
@@ -927,6 +954,7 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("esp_webrtc_open failed");
             goto finish;
         }
+        LogHeap("webrtc_open");
         esp_webrtc_media_provider_t provider = {};
         provider.capture                     = capture_;
         provider.player                      = player_;
@@ -936,6 +964,7 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("WebRTC media provider setup failed");
             goto finish;
         }
+        LogHeap("webrtc_media_provider");
         err = esp_webrtc_set_event_handler(rtc_, &LiveWebRtcClient::WebrtcEvent, this);
         if (err) {
             ESP_LOGE(TAG, "esp_webrtc_set_event_handler failed: %d", err);
@@ -948,6 +977,7 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("esp_webrtc_start failed");
             goto finish;
         }
+        LogHeap("webrtc_started");
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
@@ -965,9 +995,11 @@ void LiveWebRtcClient::ControlTask()
         if (has_offer) {
             ESP_LOGI(TAG, "SDP offer ready (%u bytes), creating GPT-Live WebRTC session",
                      static_cast<unsigned>(offer.size()));
+            LogHeap("before_handle_offer");
             if (!HandleOffer(offer)) {
                 break;
             }
+            LogHeap("after_handle_offer");
         }
         if (data_channel_open_.load() && rtc_) {
             std::vector<OutgoingMessage> messages;
