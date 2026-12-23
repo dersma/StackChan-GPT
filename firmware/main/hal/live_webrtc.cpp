@@ -90,7 +90,8 @@ void CaptureScheduler(const char* name, esp_capture_thread_schedule_cfg_t* cfg)
 {
     cfg->stack_in_ext = true;
     if (strcmp(name, "AUD_SRC") == 0) {
-        cfg->priority = 15;
+        // Must run even while AFE/capture tasks keep Core 0 busy.
+        cfg->priority = 20;
         cfg->core_id  = 0;
     } else if (strcmp(name, "aenc_0") == 0) {
         // Opus encoder needs the larger stack; keep it in PSRAM so internal
@@ -628,8 +629,12 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
     std::vector<int16_t> pcm(samples);
     std::memcpy(pcm.data(), frame->data, samples * sizeof(int16_t));
     auto& audio_svc = Application::GetInstance().GetAudioService();
+    const bool psram_before = first_render && heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
     audio_svc.PushPcmToPlaybackQueue(std::move(pcm), kCaptureRate, false);
     if (first_render) {
+        const bool psram_after = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
+        ESP_LOGI(TAG, "RenderWrite first: in=%u psram_ok=%d->%d", static_cast<unsigned>(samples),
+                 static_cast<int>(psram_before), static_cast<int>(psram_after));
         ESP_LOGI(TAG, "ARender stack high-water mark: %u words",
                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     } else if (frame_index == 250) {
@@ -925,6 +930,8 @@ void LiveWebRtcClient::ControlTask()
     };
     bool audio_ready          = false;
     int64_t next_heap_log_us  = 0;
+    int64_t session_ready_us  = 0;
+    bool stats_dumped         = false;
     LogHeap("control_task_entry");
     if (!SetupAudio()) {
         MarkFailed("Audio pipeline setup failed");
@@ -1006,6 +1013,21 @@ void LiveWebRtcClient::ControlTask()
         if (esp_timer_get_time() >= next_heap_log_us) {
             LogHeap("loop");
             next_heap_log_us = esp_timer_get_time() + 1000000;
+        }
+        if (!stats_dumped && session_started_.load()) {
+            const int64_t now_us = esp_timer_get_time();
+            if (session_ready_us == 0) {
+                session_ready_us = now_us;
+            } else if (now_us - session_ready_us >= 5000000) {
+                stats_dumped = true;
+                char* stats = static_cast<char*>(
+                    heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (stats) {
+                    vTaskGetRunTimeStats(stats);
+                    ESP_LOGI(TAG, "Runtime stats (5 s after session start):\n%s", stats);
+                    heap_caps_free(stats);
+                }
+            }
         }
         std::string offer;
         bool has_offer = false;

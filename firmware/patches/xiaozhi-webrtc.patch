@@ -1,5 +1,5 @@
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
-index 0972f626..a118604e 100644
+index 0972f626..88922e20 100644
 --- a/main/audio/audio_service.cc
 +++ b/main/audio/audio_service.cc
 @@ -51,6 +51,12 @@ AudioService::~AudioService() {
@@ -81,7 +81,52 @@ index 0972f626..a118604e 100644
                         (playback_stream_complete_ && audio_decode_queue_.empty() && !decode_in_flight_.load());
              });
              if (service_stopped_.load()) {
-@@ -803,6 +824,16 @@ void AudioService::NotifyStreamComplete() {
+@@ -757,13 +778,38 @@ bool AudioService::PushPcmToPlaybackQueue(std::vector<int16_t>&& pcm, int sample
+     if (codec != nullptr && sample_rate != codec->output_sample_rate()) {
+         SetDecodeSampleRate(sample_rate, OPUS_FRAME_DURATION_MS);
+         if (output_resampler_ != nullptr) {
+-            uint32_t target_size = 0;
+-            esp_ae_rate_cvt_get_max_out_sample_num(output_resampler_, pcm.size(), &target_size);
+-            std::vector<int16_t> resampled(target_size);
+-            uint32_t actual_output = target_size;
+-            esp_ae_rate_cvt_process(output_resampler_, (esp_ae_sample_t)pcm.data(), pcm.size(),
+-                                    (esp_ae_sample_t)resampled.data(), &actual_output);
++            static int resample_logs = 0;
++            const bool log_resample = resample_logs < 4;
++            const bool heap_before = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
++            uint32_t max_out = 0;
++            esp_ae_err_t rc_get = esp_ae_rate_cvt_get_max_out_sample_num(
++                output_resampler_, pcm.size(), &max_out);
++            // esp_ae_rate_cvt_process may produce a few more samples than the
++            // nominal max_out estimate (filter phase/tail). Allocate headroom so
++            // the process call can never write past the vector.
++            const uint32_t capacity = max_out + 64;
++            std::vector<int16_t> resampled(capacity);
++            uint32_t actual_output = capacity;
++            esp_ae_err_t rc_proc = esp_ae_rate_cvt_process(
++                output_resampler_, (esp_ae_sample_t)pcm.data(), pcm.size(),
++                (esp_ae_sample_t)resampled.data(), &actual_output);
++            if (actual_output > capacity) {
++                ESP_LOGE(TAG, "Resampler overflow: in=%u max_out=%u actual=%u capacity=%u",
++                         (unsigned)pcm.size(), (unsigned)max_out, (unsigned)actual_output,
++                         (unsigned)capacity);
++                actual_output = capacity;
++            }
+             resampled.resize(actual_output);
++            if (log_resample) {
++                ++resample_logs;
++                const bool heap_after = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
++                ESP_LOGI(TAG,
++                         "Resample %d: in=%u max_out=%u actual=%u rc_get=%d rc_proc=%d "
++                         "psram_ok=%d->%d",
++                         resample_logs, (unsigned)pcm.size(), (unsigned)max_out,
++                         (unsigned)actual_output, (int)rc_get, (int)rc_proc,
++                         (int)heap_before, (int)heap_after);
++            }
+             pcm = std::move(resampled);
+         }
+     }
+@@ -803,6 +849,16 @@ void AudioService::NotifyStreamComplete() {
      audio_queue_cv_.notify_all();
  }
  
