@@ -34,6 +34,8 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py build
           idf.py merge-bin -o "$GITHUB_WORKSPACE/StackChan-GPT-custom.bin"
+          idf.py size-components > "$GITHUB_WORKSPACE/size-components.txt" || true
+          idf.py size > "$GITHUB_WORKSPACE/size.txt" || true
 
       - name: Collect artifacts
         shell: bash
@@ -47,6 +49,10 @@ jobs:
           cp firmware/build/partition_table/partition-table.bin artifacts/
           cp firmware/build/partition_table/partition-table.csv artifacts/ 2>/dev/null || true
           cp firmware/sdkconfig artifacts/sdkconfig
+          cp StackChan-GPT-custom-app.bin artifacts/StackChan-GPT-custom-app.bin
+          cp firmware/build/stack-chan.elf artifacts/ 2>/dev/null || true
+          cp firmware/build/stack-chan.map artifacts/ 2>/dev/null || true
+          cp size-components.txt size.txt artifacts/ 2>/dev/null || true
           ls -lh artifacts
 
       - name: Upload firmware artifacts
