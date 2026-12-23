@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include "live_webrtc.h"
+
 #include <protocol.h>
 #include <web_socket.h>
 #include <freertos/FreeRTOS.h>
@@ -17,6 +19,12 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+struct LivePendingCall {
+    std::string call_id;
+    std::string name;
+    std::string arguments;
+};
 
 class OpenaiProtocol : public Protocol {
 public:
@@ -47,7 +55,10 @@ private:
     static constexpr EventBits_t kEventProcessUtterance = (1 << 0);
     static constexpr EventBits_t kEventStopWorker       = (1 << 1);
     static constexpr EventBits_t kEventLiveStarted      = (1 << 2);
+    static constexpr EventBits_t kEventLiveResponseDone = (1 << 3);
     static constexpr EventBits_t kEventCloseLiveWs      = (1 << 4);
+    static constexpr EventBits_t kEventLiveEvent        = (1 << 5);
+    static constexpr EventBits_t kEventLiveFailed       = (1 << 6);
 
     EventGroupHandle_t worker_events_ = nullptr;
     TaskHandle_t worker_task_         = nullptr;
@@ -86,6 +97,41 @@ private:
     std::string live_transcript_accum_;
     std::vector<int16_t> live_pcm_accum_;
     std::vector<int16_t> live_pre_onset_pcm_;
+
+    // GPT-Live WebRTC state (StackChan-GPT live path)
+    std::unique_ptr<LiveWebRtcClient> live_webrtc_;
+    std::mutex live_client_mutex_;
+    std::atomic<bool> live_webrtc_active_{false};
+    std::atomic<bool> live_capture_enabled_{false};
+    std::atomic<bool> live_rtc_speaking_{false};
+    std::atomic<bool> live_rtc_response_done_{false};
+    std::atomic<bool> live_rtc_delegation_active_{false};
+    std::atomic<bool> live_rtc_tool_busy_{false};
+    std::atomic<bool> live_rtc_closing_{false};
+    std::atomic<bool> live_rtc_user_speaking_{false};
+    std::atomic<bool> live_rtc_user_emitted_{false};
+    std::atomic<bool> live_rtc_assistant_emitted_{false};
+    std::atomic<int64_t> live_rtc_last_activity_us_{0};
+    std::mutex live_event_mutex_;
+    std::deque<std::string> live_event_queue_;
+    size_t live_event_bytes_ = 0;
+    std::string live_rtc_user_transcript_;
+    std::string live_rtc_assistant_transcript_;
+    std::vector<LivePendingCall> live_rtc_pending_calls_;
+    int live_rtc_tool_rounds_ = 0;
+
+    bool StartLiveWebRtc(std::string& out_error);
+    void StopLiveWebRtc();
+    bool SendLiveJson(const std::string& json);
+    void OnLiveWebRtcData(const char* data, int len);
+    void HandleLiveWebRtcEvent(const std::string& json);
+    void ProcessLiveWebRtcEvents();
+    void CheckLiveWebRtcState();
+    void BeginLiveSpeaking();
+    void EndLiveSpeaking(bool emit_stop);
+    void FinishLiveWebRtcSession(const char* reason);
+    void RunLiveWebRtcTools(std::vector<LivePendingCall>&& calls);
+    void TouchLiveActivity();
 
     void WorkerLoop();
     void ProcessUtterance(std::vector<int16_t>&& pcm, bool is_wake_check);

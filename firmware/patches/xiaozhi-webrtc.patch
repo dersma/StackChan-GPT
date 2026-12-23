@@ -1,0 +1,79 @@
+diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
+index 0972f626..2968684a 100644
+--- a/main/audio/audio_service.cc
++++ b/main/audio/audio_service.cc
+@@ -89,6 +89,15 @@ void AudioService::Initialize(AudioCodec* codec) {
+     audio_engine_ = std::make_unique<LiteAudioEngine>();
+ #endif
+     audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
++        LiveCaptureCallback live_callback;
++        {
++            std::lock_guard<std::mutex> lock(live_callback_mutex_);
++            live_callback = live_capture_callback_;
++        }
++        if (live_callback) {
++            live_callback(data.data(), data.size());
++            return;
++        }
+         PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
+     });
+     audio_engine_->OnVadStateChange([this](bool speaking) {
+@@ -373,10 +382,14 @@ void AudioService::AudioOutputTask() {
+             }
+             // Pre-buffer ~700 ms of actual PCM samples (16800 samples @ 24 kHz) or until the
+             // stream finishes downloading so initial Wi-Fi/TLS bursts never underrun I2S DMA.
+-            constexpr size_t kPrebufferSamples = 16800;
+-            audio_queue_cv_.wait_for(lock, std::chrono::milliseconds(750), [this]() {
++            // Live WebRTC speech is realtime: start after at most ~60 ms to keep latency low.
++            const bool live_playback = live_playback_mode_.load();
++            const size_t prebuffer_samples = live_playback ? 1440 : 16800;
++            const auto prebuffer_timeout =
++                std::chrono::milliseconds(live_playback ? 60 : 750);
++            audio_queue_cv_.wait_for(lock, prebuffer_timeout, [this, prebuffer_samples]() {
+                 return service_stopped_.load() ||
+-                       GetQueuedPlaybackSamplesLocked() >= kPrebufferSamples ||
++                       GetQueuedPlaybackSamplesLocked() >= prebuffer_samples ||
+                        (playback_stream_complete_ && audio_decode_queue_.empty() && !decode_in_flight_.load());
+             });
+             if (service_stopped_.load()) {
+@@ -803,6 +816,16 @@ void AudioService::NotifyStreamComplete() {
+     audio_queue_cv_.notify_all();
+ }
+ 
++void AudioService::SetLiveCaptureCallback(LiveCaptureCallback callback) {
++    std::lock_guard<std::mutex> lock(live_callback_mutex_);
++    live_capture_callback_ = std::move(callback);
++}
++
++void AudioService::SetLivePlaybackMode(bool enabled) {
++    live_playback_mode_.store(enabled);
++    audio_queue_cv_.notify_all();
++}
++
+ std::unique_ptr<AudioStreamPacket> AudioService::PopPacketFromSendQueue() {
+     std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+     if (audio_send_queue_.empty()) {
+diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
+index c1832b4f..720bee4b 100644
+--- a/main/audio/audio_service.h
++++ b/main/audio/audio_service.h
+@@ -144,6 +144,9 @@ public:
+ 
+     bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
+     bool PushPcmToPlaybackQueue(std::vector<int16_t>&& pcm, int sample_rate = 24000, bool wait = false);
++    using LiveCaptureCallback = std::function<void(const int16_t*, size_t)>;
++    void SetLiveCaptureCallback(LiveCaptureCallback callback);
++    void SetLivePlaybackMode(bool enabled);
+     void NotifyStreamComplete();
+     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
+     void PlaySound(const std::string_view& sound);
+@@ -185,6 +188,9 @@ private:
+     StackType_t* opus_codec_task_stack_ = nullptr;
+     std::mutex audio_queue_mutex_;
+     std::condition_variable audio_queue_cv_;
++    std::mutex live_callback_mutex_;
++    LiveCaptureCallback live_capture_callback_;
++    std::atomic<bool> live_playback_mode_{false};
+     // Testing records up to AUDIO_TESTING_MAX_DURATION_MS, then swaps into the
+     // decode queue. Both queues must share this capacity so swap() is valid.
+     static constexpr size_t kAudioTestingPacketCapacity =

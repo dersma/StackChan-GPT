@@ -1,6 +1,22 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/cjson: ^1.7.19
+  espressif/esp_capture: "==1.0.4"
+  espressif/esp_peer:
+    version: "*"
+    override_path: ../components/esp_peer
+  tempotian/av_render:
+    version: "*"
+    override_path: ../components/av_render
+  tempotian/media_lib_utils:
+    version: "*"
+    override_path: ../components/media_lib_utils
+  esp_webrtc:
+    path: ../components/esp_webrtc
+    version: "*"
+  webrtc_utils:
+    path: ../components/webrtc_utils
+    version: "*"
   waveshare/esp_lcd_sh8601: 1.0.2
   espressif/esp_lcd_co5300: ^2.0.3
   espressif/esp_lcd_ili9341: ^2.1.0

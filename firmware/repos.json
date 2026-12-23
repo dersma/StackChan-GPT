@@ -18,7 +18,8 @@
         "url": "https://github.com/78/xiaozhi-esp32.git",
         "path": "xiaozhi-esp32",
         "branch": "v2.5.2",
-        "patch": "patches/xiaozhi-esp32.patch"
+        "patch": "patches/xiaozhi-esp32.patch",
+        "extra_patches": ["patches/xiaozhi-webrtc.patch"]
     },
     {
         "url": "https://github.com/bblanchon/ArduinoJson.git",
@@ -29,5 +30,17 @@
         "url": "https://github.com/espressif/esp-now.git",
         "path": "components/esp-now",
         "branch": "c3b5f9be245f1a80db9cb938600566aa6a8dd1e5"
+    },
+    {
+        "url": "https://github.com/espressif/esp-webrtc-solution.git",
+        "path": "components/esp-webrtc-solution",
+        "branch": "c8650846b512e6e1375e5f78c1c41619b8d645eb",
+        "expose_components": [
+            "esp_webrtc",
+            "esp_peer",
+            "av_render",
+            "media_lib_utils",
+            "webrtc_utils"
+        ]
     }
 ]

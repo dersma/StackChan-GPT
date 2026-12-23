@@ -1,6 +1,7 @@
 import os
 import subprocess
 import json
+import shutil
 
 
 def apply_repo_patch(path, patch_path):
@@ -76,6 +77,33 @@ def fetch_dependencies():
         if patch and not os.path.isabs(patch):
             patch = os.path.join(script_dir, patch)
         clone_or_update_repo(repo["url"], repo_path, branch, with_submodules, patch)
+        for extra_patch in repo.get("extra_patches", []):
+            full_path = (
+                extra_patch
+                if os.path.isabs(extra_patch)
+                else os.path.join(script_dir, extra_patch)
+            )
+            apply_repo_patch(repo_path, full_path)
+        for component in repo.get("expose_components", []):
+            source = os.path.join(repo_path, "components", component)
+            destination = os.path.join(script_dir, "components", component)
+            if not os.path.isdir(source):
+                raise RuntimeError(f"Missing component {component} in {repo_path}")
+            if os.path.isdir(destination):
+                shutil.rmtree(destination)
+            shutil.copytree(source, destination)
+            # av_render only uses the stable esp_codec_dev playback API; keep
+            # StackChan-GPT's pinned esp_codec_dev 1.6.x instead of pulling 2.x.
+            if component == "av_render":
+                manifest_path = os.path.join(destination, "idf_component.yml")
+                with open(manifest_path, "r", encoding="utf-8") as manifest_file:
+                    manifest_text = manifest_file.read()
+                manifest_text = manifest_text.replace(
+                    'espressif/esp_codec_dev: "^2.0.0-beta1"',
+                    'espressif/esp_codec_dev: "~1.6.2"',
+                )
+                with open(manifest_path, "w", encoding="utf-8") as manifest_file:
+                    manifest_file.write(manifest_text)
 
 
 if __name__ == "__main__":
