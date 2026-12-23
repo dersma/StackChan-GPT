@@ -1,0 +1,57 @@
+name: Firmware build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/gpt-live-webrtc
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/firmware.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch firmware dependencies
+        working-directory: firmware
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 ./fetch_repos.py
+
+      - name: Build firmware
+        working-directory: firmware
+        shell: bash
+        env:
+          IDF_TARGET: esp32s3
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build
+          idf.py merge-bin -o "$GITHUB_WORKSPACE/StackChan-GPT-custom.bin"
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          cp StackChan-GPT-custom.bin artifacts/
+          cp firmware/build/stack-chan.bin artifacts/StackChan-GPT-custom-app.bin
+          cp firmware/build/generated_assets.bin artifacts/assets.bin
+          cp firmware/build/flasher_args.json artifacts/
+          cp firmware/build/bootloader/bootloader.bin artifacts/
+          cp firmware/build/partition_table/partition-table.bin artifacts/
+          cp firmware/build/partition_table/partition-table.csv artifacts/ 2>/dev/null || true
+          cp firmware/sdkconfig artifacts/sdkconfig
+          ls -lh artifacts
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: stackchan-gpt-custom
+          path: artifacts/
+          retention-days: 14
