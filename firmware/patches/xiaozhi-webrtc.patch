@@ -1,5 +1,5 @@
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
-index 0972f626..b0322216 100644
+index 0972f626..72b593e1 100644
 --- a/main/audio/audio_service.cc
 +++ b/main/audio/audio_service.cc
 @@ -51,6 +51,12 @@ AudioService::~AudioService() {
@@ -63,7 +63,59 @@ index 0972f626..b0322216 100644
  #else
      /* Start the audio input task */
      xTaskCreate(
-@@ -373,10 +390,14 @@ void AudioService::AudioOutputTask() {
+@@ -224,23 +241,38 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
+     }
+ 
+     if (codec_->input_sample_rate() != sample_rate) {
+-        data.resize(samples * codec_->input_sample_rate() / sample_rate * codec_->input_channels());
++        const int in_rate = codec_->input_sample_rate();
++        const int channels = codec_->input_channels();
++        const size_t in_frames = static_cast<size_t>(samples) * in_rate / sample_rate;
++        data.resize(in_frames * channels);
+         if (!codec_->InputData(data)) {
+             return false;
+         }
+-        if (input_resampler_ != nullptr) {
+-            std::lock_guard<std::mutex> lock(input_resampler_mutex_);
+-            uint32_t in_sample_num = data.size() / codec_->input_channels();
+-            uint32_t output_samples = 0;
+-            esp_ae_rate_cvt_get_max_out_sample_num(input_resampler_, in_sample_num,
+-                                                   &output_samples);
+-            auto resampled = std::vector<int16_t>(output_samples * codec_->input_channels());
+-            uint32_t actual_output = output_samples;
+-            esp_ae_rate_cvt_process(input_resampler_, (esp_ae_sample_t)data.data(), in_sample_num,
+-                                    (esp_ae_sample_t)resampled.data(), &actual_output);
+-            resampled.resize(actual_output * codec_->input_channels());
+-            data = std::move(resampled);
++        // Use a cheap deterministic linear resampler (24k->16k) instead of
++        // esp_ae_rate_cvt, which is CPU-heavy at 100 chunks/s and also has an
++        // output-size bug on first calls in esp_audio_effects 1.3.0.
++        const size_t out_frames = in_frames * sample_rate / in_rate;
++        std::vector<int16_t> resampled(out_frames * channels);
++        const uint64_t step =
++            (static_cast<uint64_t>(static_cast<uint32_t>(in_rate)) << 32) /
++            static_cast<uint32_t>(sample_rate);
++        uint64_t pos = 0;
++        for (size_t k = 0; k < out_frames; ++k) {
++            size_t idx = static_cast<size_t>(pos >> 32);
++            if (idx >= in_frames) idx = in_frames - 1;
++            const size_t next = (idx + 1 < in_frames) ? idx + 1 : idx;
++            const uint32_t frac = static_cast<uint32_t>(pos & 0xFFFFFFFFu);
++            for (int c = 0; c < channels; ++c) {
++                const int32_t a = data[idx * channels + c];
++                const int32_t b = data[next * channels + c];
++                const int32_t v =
++                    a + static_cast<int32_t>((static_cast<int64_t>(b - a) * frac) >> 32);
++                resampled[k * channels + c] =
++                    static_cast<int16_t>(std::clamp<int32_t>(v, -32768, 32767));
++            }
++            pos += step;
+         }
++        data.swap(resampled);
+     } else {
+         data.resize(samples * codec_->input_channels());
+         if (!codec_->InputData(data)) {
+@@ -373,10 +405,14 @@ void AudioService::AudioOutputTask() {
              }
              // Pre-buffer ~700 ms of actual PCM samples (16800 samples @ 24 kHz) or until the
              // stream finishes downloading so initial Wi-Fi/TLS bursts never underrun I2S DMA.
@@ -81,7 +133,7 @@ index 0972f626..b0322216 100644
                         (playback_stream_complete_ && audio_decode_queue_.empty() && !decode_in_flight_.load());
              });
              if (service_stopped_.load()) {
-@@ -754,18 +775,44 @@ bool AudioService::PushPcmToPlaybackQueue(std::vector<int16_t>&& pcm, int sample
+@@ -754,18 +790,44 @@ bool AudioService::PushPcmToPlaybackQueue(std::vector<int16_t>&& pcm, int sample
      }
  
      auto codec = Board::GetInstance().GetAudioCodec();
@@ -125,19 +177,19 @@ index 0972f626..b0322216 100644
 +                a + static_cast<int32_t>((static_cast<int64_t>(b - a) * frac) >> 32);
 +            resampled[i] = static_cast<int16_t>(std::clamp<int32_t>(v, -32768, 32767));
 +            pos += step;
-         }
++        }
 +        if (log_resample) {
 +            ++resample_logs;
 +            const bool heap_after = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
 +            ESP_LOGI(TAG, "Resample linear %d: %u->%u Hz, in=%u out=%u psram_ok=%d->%d",
 +                     resample_logs, (unsigned)sample_rate, (unsigned)out_rate,
 +                     (unsigned)in_len, (unsigned)out_len, (int)heap_before, (int)heap_after);
-+        }
+         }
 +        pcm = std::move(resampled);
      }
  
      AudioTask task;
-@@ -803,6 +850,16 @@ void AudioService::NotifyStreamComplete() {
+@@ -803,6 +865,16 @@ void AudioService::NotifyStreamComplete() {
      audio_queue_cv_.notify_all();
  }
  
