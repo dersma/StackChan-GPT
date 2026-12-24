@@ -370,7 +370,6 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
         }
     } else if (strcmp(emotion, "sleepy") == 0) {
         avatar.setEmotion(Emotion::Sleepy);
-        avatar.setSpeech("Zzz…");
         is_sleeping_ = true;
 
         // Stop idle motion
@@ -401,38 +400,15 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
 
 void StackChanAvatarDisplay::SetChatMessage(const char* role, const char* content)
 {
-    if (!setup_ui_called_) {
-        ESP_LOGW(TAG, "SetChatMessage('%s', '%s') called before SetupUI() - message will be lost!", role, content);
-    }
-
-    auto& stackchan = GetStackChan();
-    if (!stackchan.hasAvatar()) {
-        return;
-    }
-
-    // ESP_LOGE(TAG, "SetChatMessage: role=%s, content=%s", role ? role : "null", content ? content : "null");
-
-    DisplayLockGuard lock(this);
-
-    if (strcmp(role, "system") == 0) {
-        stackchan.avatar().setSpeech(content);
-    } else if (strcmp(role, "assistant") == 0) {
-        stackchan.avatar().setSpeech(content);
-    }
+    // Speech bubble intentionally disabled: continuous LVGL text updates made
+    // the avatar visibly stutter while the ESP32-S3 is busy with live audio.
+    (void)role;
+    (void)content;
 }
 
 void StackChanAvatarDisplay::ClearChatMessages()
 {
-    auto& stackchan = GetStackChan();
-    if (!stackchan.hasAvatar()) {
-        return;
-    }
-
-    DisplayLockGuard lock(this);
-
-    stackchan.avatar().clearSpeech();
-
-    ESP_LOGI(TAG, "Chat messages cleared");
+    // Speech bubble is disabled; nothing to clear.
 }
 
 void StackChanAvatarDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image)
@@ -568,7 +544,6 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
             avatar.mouth().setWeight(0);
             speaking_modifier_id_ = -1;
         }
-        avatar.setSpeech(status);
     }
 
     if (is_idle) {
@@ -604,7 +579,7 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
 
     // Clear sleep state
     if (is_sleeping_) {
-        avatar.setSpeech("");
+        is_sleeping_ = false;
     }
 }
 

@@ -214,7 +214,9 @@ std::string build_system_prompt(const OpenaiConfig_t& cfg, bool live_voice)
             " change LED colors, take a photo, adjust volume or brightness, or use any robot hardware tool."
             " For dancing, call self__robot__dance (duration_seconds default 45, or stop=true to end early)."
             " Also delegate when news, weather, local info, sports scores, current information or a web search"
-            " is requested; the backend can use hosted web_search.";
+            " is requested; the backend can use hosted web_search."
+            " If the user asks to go to sleep, enter standby/Ruhemodus, end the conversation, or only wait for"
+            " the wake word, call self__device__enter_sleep_mode so the session closes immediately.";
     }
     return prompt;
 }
@@ -1289,6 +1291,7 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     ESP_LOGI(TAG, "Connecting GPT-Live WebRTC: %s/live/sessions", cfg.baseUrl.c_str());
     live_webrtc_active_ = true;
     live_rtc_session_ready_ = false;
+    live_rtc_sleep_requested_ = false;
     set_status_leds(kConnectLedR, kConnectLedG, kConnectLedB);
     ESP_LOGI(TAG, "GPT-Live connecting; LEDs amber until session is ready");
     live_rtc_start_us_.store(esp_timer_get_time());
@@ -1327,6 +1330,7 @@ void OpenaiProtocol::StopLiveWebRtc()
     }
     live_webrtc_active_ = false;
     live_rtc_session_ready_ = false;
+    live_rtc_sleep_requested_ = false;
     // Keep the live callback installed while WebRTC is being torn down: it
     // returns early because live_capture_enabled_ is false, so AFE frames are
     // dropped instead of flooding the standby Opus encoder.
@@ -1419,6 +1423,11 @@ void OpenaiProtocol::RunLiveWebRtcTools(std::vector<LivePendingCall>&& calls)
         cJSON_Delete(item_msg);
     }
     live_rtc_tool_busy_ = false;
+    if (live_rtc_sleep_requested_.load()) {
+        ESP_LOGI(TAG, "GPT-Live sleep mode requested by tool; closing session");
+        FinishLiveWebRtcSession("sleep mode requested");
+        return;
+    }
     SendLiveJson(R"({"type":"response.create","event_id":"tool_continue"})");
     live_rtc_delegation_active_ = true;
     live_rtc_response_done_     = false;
@@ -2597,6 +2606,22 @@ cJSON* OpenaiProtocol::BuildMcpToolsForOpenai(bool flat_realtime_format)
 
     cJSON* openai_tools = cJSON_CreateArray();
     cJSON_AddItemToArray(openai_tools, openai_web_search::make_tool(flat_realtime_format));
+    if (flat_realtime_format) {
+        // Local tool: end the GPT-Live session and return to wake-word-only standby.
+        cJSON* sleep_fn = cJSON_CreateObject();
+        cJSON_AddStringToObject(sleep_fn, "type", "function");
+        cJSON_AddStringToObject(sleep_fn, "name", "self__device__enter_sleep_mode");
+        cJSON_AddStringToObject(
+            sleep_fn, "description",
+            "End the current GPT-Live voice session immediately and put StackChan into standby so it only "
+            "listens for its wake word. Call this whenever the user says 'Gehe in den Ruhemodus', "
+            "'Ruhemodus', 'Standby', 'Schlafmodus', 'go to sleep', 'end session', or asks to stop talking/wait "
+            "for the wake word.");
+        cJSON* sleep_params = cJSON_CreateObject();
+        cJSON_AddStringToObject(sleep_params, "type", "object");
+        cJSON_AddItemToObject(sleep_fn, "parameters", sleep_params);
+        cJSON_AddItemToArray(openai_tools, sleep_fn);
+    }
     if (mcp_tools_resp.empty()) {
         return openai_tools;
     }
@@ -2642,6 +2667,10 @@ std::string OpenaiProtocol::ExecuteLocalMcpTool(const std::string& mcp_tool_name
 {
     if (mcp_tool_name == openai_web_search::kMcpName) {
         return SearchWebWithOpenai(args_str);
+    }
+    if (mcp_tool_name == "self.device.enter_sleep_mode") {
+        live_rtc_sleep_requested_ = true;
+        return R"({"ok":true,"sleeping":true})";
     }
     if (mcp_tool_name == "self.camera.take_photo") {
         std::string question = "What is in this photo?";
