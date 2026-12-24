@@ -618,12 +618,28 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
     if (samples == 0) {
         return 0;
     }
-    self->last_output_us_.store(esp_timer_get_time());
+    const auto* in = reinterpret_cast<const int16_t*>(frame->data);
+    int32_t peak = 0;
+    for (size_t i = 0; i < samples; ++i) {
+        int32_t v = in[i];
+        if (v < 0) v = -v;
+        if (v > peak) peak = v;
+    }
+    // The server sends a continuous Opus stream, mostly DTX/silence. Only
+    // audible frames count as assistant speech activity.
+    constexpr int32_t kAudiblePeak = 96;
+    const bool audible = peak >= kAudiblePeak;
+    const int64_t now_us = esp_timer_get_time();
+    if (audible) {
+        self->last_output_us_.store(now_us);
+    }
     const bool first_render = !self->have_rendered_audio_.exchange(true);
     if (first_render) {
         LogHeap("first_render_write");
     }
-    self->output_started_flag_.store(true);
+    if (audible && !self->output_started_flag_.exchange(true)) {
+        ESP_LOGI(TAG, "Audible server audio started (peak=%d)", static_cast<int>(peak));
+    }
     const uint32_t frame_index = self->output_frames_.fetch_add(1) + 1;
 
     std::vector<int16_t> pcm(samples);
@@ -633,10 +649,9 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
     audio_svc.PushPcmToPlaybackQueue(std::move(pcm), kCaptureRate, false);
     if (first_render) {
         const bool psram_after = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
-        ESP_LOGI(TAG, "RenderWrite first: in=%u psram_ok=%d->%d", static_cast<unsigned>(samples),
+        ESP_LOGI(TAG, "RenderWrite first: in=%u peak=%d psram_ok=%d->%d",
+                 static_cast<unsigned>(samples), static_cast<int>(peak),
                  static_cast<int>(psram_before), static_cast<int>(psram_after));
-        ESP_LOGI(TAG, "ARender stack high-water mark: %u words",
-                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     } else if (frame_index == 250) {
         ESP_LOGI(TAG, "ARender stack high-water mark after 250 frames: %u words",
                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));

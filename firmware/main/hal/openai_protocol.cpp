@@ -1649,16 +1649,13 @@ void OpenaiProtocol::CheckLiveWebRtcState()
         }
     }
     if (live_rtc_speaking_.load()) {
-        if (live_rtc_response_done_.load() && playback_idle && !client->IsPlaybackRecentlyActive(150000)) {
-            EndLiveSpeaking(true);
-        } else if (!live_rtc_response_done_.load() && playback_idle &&
-                   !client->IsPlaybackRecentlyActive(1500000)) {
-            // Safety net if the server rounded off a response without output events.
+        // Server audio is a continuous stream with long silence gaps; finish
+        // the turn when no audible frame has arrived for 1.2 seconds. Do not
+        // require the PCM queue to be empty because silence frames keep it busy.
+        if (!client->IsPlaybackRecentlyActive(1200000)) {
             EndLiveSpeaking(true);
         }
-    } else if (live_rtc_response_done_.load() && client->OutputFrames() > 0 &&
-               playback_idle && !client->IsPlaybackRecentlyActive(150000)) {
-        // Response with audio finished: return to a clean listening baseline.
+    } else if (live_rtc_response_done_.load() && !client->IsPlaybackRecentlyActive(150000)) {
         live_rtc_response_done_     = false;
         live_rtc_delegation_active_ = false;
     }
