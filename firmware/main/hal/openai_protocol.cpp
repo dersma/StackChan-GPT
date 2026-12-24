@@ -721,7 +721,7 @@ bool OpenaiProtocol::Start()
                     self->worker_task_ = nullptr;
                     vTaskDelete(nullptr);
                 },
-                "openai_worker", kWorkerStackSize, this, 4, worker_task_stack_, worker_task_buffer_, 1);
+                "openai_worker", kWorkerStackSize, this, 9, worker_task_stack_, worker_task_buffer_, 1);
         }
         if (worker_task_ == nullptr) {
             ESP_LOGE(TAG, "Failed to create openai_worker task in internal SRAM!");
@@ -1295,7 +1295,6 @@ void OpenaiProtocol::StopLiveWebRtc()
     live_rtc_closing_           = false;
 
     auto& audio_svc = Application::GetInstance().GetAudioService();
-    audio_svc.SetLiveCaptureCallback(nullptr);
     audio_svc.SetLivePlaybackMode(false);
     audio_svc.ResetDecoder();
 
@@ -1307,6 +1306,10 @@ void OpenaiProtocol::StopLiveWebRtc()
         }
     }
     live_webrtc_active_ = false;
+    // Keep the live callback installed while WebRTC is being torn down: it
+    // returns early because live_capture_enabled_ is false, so AFE frames are
+    // dropped instead of flooding the standby Opus encoder.
+    audio_svc.SetLiveCaptureCallback(nullptr);
     {
         std::lock_guard<std::mutex> lock(live_event_mutex_);
         live_event_queue_.clear();
