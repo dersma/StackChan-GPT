@@ -61,6 +61,10 @@ constexpr int kLiveWebRtcIdleTimeoutMs = 60000;              // auto-close after
 constexpr uint8_t kListenLedR = 0;
 constexpr uint8_t kListenLedG = 140;
 constexpr uint8_t kListenLedB = 0;
+// Amber while the GPT-Live WebRTC session is still being built.
+constexpr uint8_t kConnectLedR = 200;
+constexpr uint8_t kConnectLedG = 110;
+constexpr uint8_t kConnectLedB = 0;
 
 const char* const kHttpFallbackChatModel = "gpt-4o-mini";
 
@@ -858,7 +862,11 @@ void OpenaiProtocol::SendWakeWordDetected(const std::string& wake_word)
 {
     ESP_LOGI(TAG, "Wake word detected for OpenAI Agent.ai: %s", wake_word.c_str());
     last_incoming_time_ = std::chrono::steady_clock::now();
-    set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+    if (IsLiveModelConfigured()) {
+        set_status_leds(kConnectLedR, kConnectLedG, kConnectLedB);
+    } else {
+        set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+    }
 }
 
 void OpenaiProtocol::SendStartListening(ListeningMode mode)
@@ -879,7 +887,11 @@ void OpenaiProtocol::SendStartListening(ListeningMode mode)
         }
         live_capture_enabled_ = true;
         hal_openai::set_thinking_led_active(false);
-        set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+        if (live_rtc_session_ready_.load()) {
+            set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+        } else {
+            set_status_leds(kConnectLedR, kConnectLedG, kConnectLedB);
+        }
         return;
     }
 
@@ -1276,6 +1288,9 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     }
     ESP_LOGI(TAG, "Connecting GPT-Live WebRTC: %s/live/sessions", cfg.baseUrl.c_str());
     live_webrtc_active_ = true;
+    live_rtc_session_ready_ = false;
+    set_status_leds(kConnectLedR, kConnectLedG, kConnectLedB);
+    ESP_LOGI(TAG, "GPT-Live connecting; LEDs amber until session is ready");
     live_rtc_start_us_.store(esp_timer_get_time());
     if (worker_events_) {
         // Wake WorkerLoop from portMAX_DELAY so startup timeouts are monitored.
@@ -1311,6 +1326,7 @@ void OpenaiProtocol::StopLiveWebRtc()
         }
     }
     live_webrtc_active_ = false;
+    live_rtc_session_ready_ = false;
     // Keep the live callback installed while WebRTC is being torn down: it
     // returns early because live_capture_enabled_ is false, so AFE frames are
     // dropped instead of flooding the standby Opus encoder.
@@ -1430,6 +1446,11 @@ void OpenaiProtocol::HandleLiveWebRtcEvent(const std::string& json)
 
     if (type == "session.started" || type == "session.created" || type == "session.updated") {
         TouchLiveActivity();
+        if (!live_rtc_session_ready_.exchange(true)) {
+            hal_openai::set_thinking_led_active(false);
+            set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+            ESP_LOGI(TAG, "GPT-Live session ready; LEDs green");
+        }
     } else if (type == "input_audio_buffer.speech_started") {
         ESP_LOGI(TAG, "GPT-Live VAD: speech started");
         live_rtc_user_speaking_ = true;
@@ -1745,7 +1766,11 @@ void OpenaiProtocol::ProcessUtterance(std::vector<int16_t>&& pcm, bool is_wake_c
             return;
         }
 
-        set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+        if (IsLiveModelConfigured()) {
+            set_status_leds(kConnectLedR, kConnectLedG, kConnectLedB);
+        } else {
+            set_status_leds(kListenLedR, kListenLedG, kListenLedB);
+        }
         if (command.empty()) {
             ESP_LOGI(TAG, "Wake word \"%s\" heard; entering active listening for %d ms", matched.c_str(),
                      kNoSpeechTimeoutMs);

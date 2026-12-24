@@ -1,3 +1,22 @@
+diff --git a/main/application.cc b/main/application.cc
+index 4b458e7e..05db3ad9 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -1014,9 +1014,13 @@ void Application::HandleStateChangedEvent() {
+             // voice processing. This prevents audio truncation when STOP arrives
+             // late due to network jitter. Instead of blocking the main loop here,
+             // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
+-            if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
++            if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsLivePlaybackMode() &&
++                !audio_service_.IsPlaybackIdle()) {
+                 pending_listening_start_ = true;
+             } else {
++                // GPT-Live streams continuous silence frames, so playback never
++                // reports drained. Live capture is gated separately in the
++                // protocol callback; start listening immediately for the next turn.
+                 StartListeningAudio();
+             }
+             break;
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
 index 0972f626..65bf6593 100644
 --- a/main/audio/audio_service.cc
@@ -184,20 +203,21 @@ index 0972f626..65bf6593 100644
      std::lock_guard<std::mutex> lock(audio_queue_mutex_);
      if (audio_send_queue_.empty()) {
 diff --git a/main/audio/audio_service.h b/main/audio/audio_service.h
-index c1832b4f..720bee4b 100644
+index c1832b4f..e36ce4b8 100644
 --- a/main/audio/audio_service.h
 +++ b/main/audio/audio_service.h
-@@ -144,6 +144,9 @@ public:
+@@ -144,6 +144,10 @@ public:
  
      bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
      bool PushPcmToPlaybackQueue(std::vector<int16_t>&& pcm, int sample_rate = 24000, bool wait = false);
 +    using LiveCaptureCallback = std::function<void(const int16_t*, size_t)>;
 +    void SetLiveCaptureCallback(LiveCaptureCallback callback);
 +    void SetLivePlaybackMode(bool enabled);
++    bool IsLivePlaybackMode() const { return live_playback_mode_.load(); }
      void NotifyStreamComplete();
      std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
      void PlaySound(const std::string_view& sound);
-@@ -185,6 +188,9 @@ private:
+@@ -185,6 +189,9 @@ private:
      StackType_t* opus_codec_task_stack_ = nullptr;
      std::mutex audio_queue_mutex_;
      std::condition_variable audio_queue_cv_;

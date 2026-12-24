@@ -102,6 +102,7 @@ private:
     std::unique_ptr<LiveWebRtcClient> live_webrtc_;
     std::mutex live_client_mutex_;
     std::atomic<bool> live_webrtc_active_{false};
+    std::atomic<bool> live_rtc_session_ready_{false};
     std::atomic<bool> live_capture_enabled_{false};
     std::atomic<bool> live_rtc_speaking_{false};
     std::atomic<bool> live_rtc_response_done_{false};
