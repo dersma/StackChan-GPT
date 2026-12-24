@@ -359,11 +359,11 @@ int LiveWebRtcClient::SignalStart(esp_peer_signaling_cfg_t* cfg,
     *handle = self;
     esp_peer_signaling_ice_info_t ice = {};
     ice.is_initiator                  = true;
-    int err = cfg->on_ice_info ? cfg->on_ice_info(&ice, cfg->ctx) : ESP_PEER_ERR_NONE;
-    if (err) {
-        return err;
-    }
-    return cfg->on_connected ? cfg->on_connected(cfg->ctx) : ESP_PEER_ERR_NONE;
+    // Create the peer here, but do not call on_connected yet: esp_webrtc only
+    // assigns rtc->signaling after this start callback returns. Calling
+    // on_connected synchronously lets pc_task generate/send the SDP offer
+    // through a still-NULL signaling handle ("Fail to new connection").
+    return cfg->on_ice_info ? cfg->on_ice_info(&ice, cfg->ctx) : ESP_PEER_ERR_NONE;
 }
 
 int LiveWebRtcClient::SignalSend(esp_peer_signaling_handle_t handle,
@@ -977,6 +977,15 @@ void LiveWebRtcClient::ControlTask()
             ESP_LOGE(TAG, "esp_webrtc_start failed: %d", err);
             MarkFailed("esp_webrtc_start failed");
             goto finish;
+        }
+        // Signaling handle is now assigned; safe to create the offer.
+        if (signal_cfg_.on_connected) {
+            err = signal_cfg_.on_connected(signal_cfg_.ctx);
+            if (err) {
+                ESP_LOGE(TAG, "WebRTC signaling connect failed: %d", err);
+                MarkFailed("WebRTC signaling connect failed");
+                goto finish;
+            }
         }
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
