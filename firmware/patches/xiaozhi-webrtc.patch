@@ -1,3 +1,19 @@
+diff --git a/main/application.cc b/main/application.cc
+index 4b458e7e..27aba10c 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -569,7 +569,10 @@ void Application::InitializeProtocol() {
+     });
+ 
+     protocol_->OnAudioChannelClosed([this, &board]() {
+-        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
++        // Keep WiFi out of modem sleep: switching LOW_POWER right before the
++        // next wake-word WebRTC session intermittently breaks the new peer
++        // connection/ICE pairing on reconnect.
++        board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+         Schedule([this]() {
+             auto display = Board::GetInstance().GetDisplay();
+             display->SetChatMessage("system", "");
 diff --git a/main/audio/audio_service.cc b/main/audio/audio_service.cc
 index 0972f626..65bf6593 100644
 --- a/main/audio/audio_service.cc
