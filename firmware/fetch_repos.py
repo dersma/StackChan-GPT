@@ -184,6 +184,87 @@ def fetch_dependencies():
                 signaling_text = signaling_text.replace(old_signaling, new_signaling)
                 with open(signaling_path, "w", encoding="utf-8") as signaling_file:
                     signaling_file.write(signaling_text)
+
+                # Start pc_task only after signaling/on_connected completed.
+                # Otherwise pc_task can enter peer_prepare and build the offer
+                # while on_connected is still inside esp_peer_new_connection();
+                # that call then clears b_offer_created after the offer exists,
+                # so the SDP answer never moves the peer from gathering to
+                # pairing (second session hangs after "Add remote").
+                webrtc_path = os.path.join(destination, "src", "esp_webrtc.c")
+                with open(webrtc_path, "r", encoding="utf-8") as webrtc_file:
+                    webrtc_text = webrtc_file.read()
+                old_task_start = """    // Set running flag
+    rtc->running = true;
+    media_lib_thread_handle_t thread;
+    media_lib_thread_create_from_scheduler(&thread, "pc_task", pc_task, rtc);
+    esp_capture_sink_cfg_t sink_cfg = {"""
+                new_task_start = """    esp_capture_sink_cfg_t sink_cfg = {"""
+                old_start_fn = """static int pc_start(webrtc_t *rtc, esp_peer_ice_server_cfg_t *server_info, int server_num)
+{"""
+                new_start_fn = """static void pc_start_task(webrtc_t *rtc)
+{
+    if (rtc->running || rtc->pc == NULL) {
+        return;
+    }
+    rtc->running = true;
+    media_lib_thread_handle_t thread;
+    media_lib_thread_create_from_scheduler(&thread, "pc_task", pc_task, rtc);
+}
+
+static int pc_start(webrtc_t *rtc, esp_peer_ice_server_cfg_t *server_info, int server_num)
+{"""
+                old_enable = """        // Signaling already connected
+        if (rtc->signaling_connected) {
+            ret = esp_peer_new_connection(rtc->pc);
+            // Let mainloop resume
+            if (rtc->pause) {
+                rtc->pause = false;
+                SET_WAIT_BITS(PC_RESUME_BIT);
+            }
+        }
+    } else {"""
+                new_enable = """        // Signaling already connected
+        if (rtc->signaling_connected) {
+            ret = esp_peer_new_connection(rtc->pc);
+            // Let mainloop resume
+            if (rtc->pause) {
+                rtc->pause = false;
+                SET_WAIT_BITS(PC_RESUME_BIT);
+            }
+        }
+        pc_start_task(rtc);
+    } else {"""
+                old_start_tail = """    int ret = esp_peer_signaling_start(&sig_cfg, rtc->rtc_cfg.signaling_impl, &rtc->signaling);
+    if (ret != ESP_PEER_ERR_NONE) {
+        ESP_LOGE(TAG, "Fail to start signaling");
+        return ret;
+    }
+    return ret;
+}"""
+                new_start_tail = """    int ret = esp_peer_signaling_start(&sig_cfg, rtc->rtc_cfg.signaling_impl, &rtc->signaling);
+    if (ret != ESP_PEER_ERR_NONE) {
+        ESP_LOGE(TAG, "Fail to start signaling");
+        return ret;
+    }
+    if (!rtc->pending_connect) {
+        pc_start_task(rtc);
+    }
+    return ret;
+}"""
+                for old_text, new_text, label in (
+                    (old_start_fn, new_start_fn, "pc_start_task helper"),
+                    (old_task_start, new_task_start, "pc_start thread removal"),
+                    (old_enable, new_enable, "enable_peer_connection task start"),
+                    (old_start_tail, new_start_tail, "esp_webrtc_start task start"),
+                ):
+                    if old_text not in webrtc_text:
+                        raise RuntimeError(
+                            f"esp_webrtc.c changed; cannot apply patch ({label})"
+                        )
+                    webrtc_text = webrtc_text.replace(old_text, new_text, 1)
+                with open(webrtc_path, "w", encoding="utf-8") as webrtc_file:
+                    webrtc_file.write(webrtc_text)
     for name, url in COMPONENT_ARCHIVES:
         fetch_component_archive(name, url)
 
