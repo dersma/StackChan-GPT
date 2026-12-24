@@ -1276,6 +1276,11 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     }
     ESP_LOGI(TAG, "Connecting GPT-Live WebRTC: %s/live/sessions", cfg.baseUrl.c_str());
     live_webrtc_active_ = true;
+    live_rtc_start_us_.store(esp_timer_get_time());
+    if (worker_events_) {
+        // Wake WorkerLoop from portMAX_DELAY so startup timeouts are monitored.
+        xEventGroupSetBits(worker_events_, kEventLiveEvent);
+    }
     // Do not block the main/application task on session.started: the control
     // task queues the DataChannel event and CheckLiveWebRtcState reports
     // transport failures. Blocking here starved the main task under audio load.
@@ -1623,6 +1628,13 @@ void OpenaiProtocol::CheckLiveWebRtcState()
     if (failed || stopped) {
         FinishLiveWebRtcSession(failed ? "transport failure" : "transport stopped");
         return;
+    }
+    if (!client->IsSessionStarted()) {
+        const int64_t start_us = live_rtc_start_us_.load();
+        if (start_us != 0 && esp_timer_get_time() - start_us >= 12000000) {
+            FinishLiveWebRtcSession("WebRTC startup timeout");
+            return;
+        }
     }
 
     if (client->TakeOutputStarted() && !live_rtc_speaking_.load()) {

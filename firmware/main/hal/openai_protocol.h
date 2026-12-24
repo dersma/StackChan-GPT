@@ -112,6 +112,7 @@ private:
     std::atomic<bool> live_rtc_user_emitted_{false};
     std::atomic<bool> live_rtc_assistant_emitted_{false};
     std::atomic<int64_t> live_rtc_last_activity_us_{0};
+    std::atomic<int64_t> live_rtc_start_us_{0};
     std::mutex live_event_mutex_;
     std::deque<std::string> live_event_queue_;
     size_t live_event_bytes_ = 0;

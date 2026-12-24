@@ -54,6 +54,7 @@ public:
     bool IsRunning() const;
     bool IsFailed() const;
     bool HasStopped() const;
+    bool IsSessionStarted() const { return session_started_.load(); }
     std::string LastError() const;
 
     // Audio bridge from/to StackChan-GPT's AudioService.
