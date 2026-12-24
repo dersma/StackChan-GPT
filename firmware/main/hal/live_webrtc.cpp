@@ -637,8 +637,8 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
     if (first_render) {
         LogHeap("first_render_write");
     }
-    if (audible && !self->output_started_flag_.exchange(true)) {
-        ESP_LOGI(TAG, "Audible server audio started (peak=%d)", static_cast<int>(peak));
+    if (audible) {
+        self->output_started_flag_.store(true);
     }
     const uint32_t frame_index = self->output_frames_.fetch_add(1) + 1;
 
