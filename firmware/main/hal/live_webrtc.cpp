@@ -7,7 +7,6 @@
  * (Apache-2.0, Copyright 2026 Shinya Ishikawa).
  */
 #include "live_webrtc.h"
-#include "debug_prompt_pcm.h"
 
 #include <application.h>
 #include <audio_service.h>
@@ -35,8 +34,6 @@
 #include <mutex>
 
 static const char* TAG = "LiveWebRtc";
-
-extern "C" bool webrtc_tracing;
 
 namespace {
 
@@ -561,31 +558,6 @@ esp_capture_err_t LiveWebRtcClient::SourceRead(esp_capture_audio_src_if_t* sourc
     self->next_capture_us_ += static_cast<int64_t>(samples) * 1000000 / kCaptureRate;
 
     auto* out = reinterpret_cast<int16_t*>(frame->data);
-    static bool debug_prompt_started = false;
-    static size_t debug_prompt_pos   = 0;
-    if (!debug_prompt_started && self->session_started_.load() && self->data_channel_open_.load()) {
-        debug_prompt_started = true;
-        webrtc_tracing = true;
-        ESP_LOGI(TAG, "Injecting debug prompt PCM (%u samples, frame_bytes=%u, s0=%d)",
-                 static_cast<unsigned>(kDebugPromptSamples), static_cast<unsigned>(frame->size),
-                 static_cast<int>(kDebugPromptPcm[0]));
-    }
-    if (debug_prompt_started && debug_prompt_pos < kDebugPromptSamples) {
-        const size_t remaining = kDebugPromptSamples - debug_prompt_pos;
-        const size_t copy      = std::min(samples, remaining);
-        std::memcpy(out, &kDebugPromptPcm[debug_prompt_pos], copy * sizeof(int16_t));
-        if (copy < samples) {
-            std::memset(out + copy, 0, (samples - copy) * sizeof(int16_t));
-        }
-        debug_prompt_pos += copy;
-        frame->pts = self->capture_pts_ / 16;
-        self->capture_pts_ += static_cast<uint32_t>(samples);
-        if (debug_prompt_pos >= kDebugPromptSamples) {
-            webrtc_tracing = false;
-            ESP_LOGI(TAG, "Debug prompt injection finished");
-        }
-        return ESP_CAPTURE_ERR_OK;
-    }
     size_t copied = 0;
     {
         std::lock_guard<std::mutex> lock(self->capture_mutex_);
@@ -958,10 +930,6 @@ void LiveWebRtcClient::ControlTask()
     };
     bool audio_ready          = false;
     int64_t next_heap_log_us  = 0;
-    int64_t session_ready_us  = 0;
-    bool stats_dumped         = false;
-    bool debug_playback_started    = false;
-    bool debug_auto_response_sent  = false;
     LogHeap("control_task_entry");
     if (!SetupAudio()) {
         MarkFailed("Audio pipeline setup failed");
@@ -1038,63 +1006,11 @@ void LiveWebRtcClient::ControlTask()
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
-    next_heap_log_us = esp_timer_get_time() + 1000000;
+    next_heap_log_us = esp_timer_get_time() + 5000000;
     while (!stop_requested_.load()) {
         if (esp_timer_get_time() >= next_heap_log_us) {
             LogHeap("loop");
-            next_heap_log_us = esp_timer_get_time() + 1000000;
-        }
-        if (session_started_.load()) {
-            const int64_t now_us = esp_timer_get_time();
-            if (session_ready_us == 0) {
-                session_ready_us = now_us;
-            }
-            if (!stats_dumped && now_us - session_ready_us >= 5000000) {
-                stats_dumped = true;
-                char* stats = static_cast<char*>(
-                    heap_caps_malloc(4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-                if (stats) {
-                    vTaskGetRunTimeStats(stats);
-                    ESP_LOGI(TAG, "Runtime stats (5 s after session start):\n%s", stats);
-                    heap_caps_free(stats);
-                }
-            }
-            if (!debug_playback_started && data_channel_open_.load()) {
-                debug_playback_started = true;
-                BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
-                    [](void* arg) {
-                        (void)arg;
-                        vTaskDelay(pdMS_TO_TICKS(1000));
-                        auto& audio_svc = Application::GetInstance().GetAudioService();
-                        audio_svc.SetLivePlaybackMode(true);
-                        ESP_LOGI(TAG, "Debug local playback start");
-                        constexpr size_t kChunk = 320;  // 20 ms @ 16 kHz
-                        size_t pos = 0;
-                        while (pos < kDebugPromptSamples) {
-                            std::vector<int16_t> pcm(kChunk, 0);
-                            const size_t n = std::min(kChunk, kDebugPromptSamples - pos);
-                            std::memcpy(pcm.data(), &kDebugPromptPcm[pos], n * sizeof(int16_t));
-                            pos += n;
-                            audio_svc.PushPcmToPlaybackQueue(std::move(pcm), 16000, false);
-                            vTaskDelay(pdMS_TO_TICKS(20));
-                        }
-                        for (int i = 0; i < 10; ++i) {
-                            std::vector<int16_t> pcm(384, 0);
-                            audio_svc.PushPcmToPlaybackQueue(std::move(pcm), 16000, false);
-                            vTaskDelay(pdMS_TO_TICKS(20));
-                        }
-                        ESP_LOGI(TAG, "Debug local playback finished");
-                        vTaskDelete(nullptr);
-                    },
-                    "dbg_play", 8192, nullptr, 9, nullptr, 1,
-                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-                ESP_LOGI(TAG, "Debug playback task created=%d", static_cast<int>(created));
-            }
-            if (!debug_auto_response_sent && now_us - session_ready_us >= 8000000) {
-                debug_auto_response_sent = true;
-                ESP_LOGI(TAG, "Sending debug response.create");
-                SendJson(R"({"type":"response.create","event_id":"debug_auto"})");
-            }
+            next_heap_log_us = esp_timer_get_time() + 5000000;
         }
         std::string offer;
         bool has_offer = false;

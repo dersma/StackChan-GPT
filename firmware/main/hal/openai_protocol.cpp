@@ -1510,6 +1510,9 @@ void OpenaiProtocol::HandleLiveWebRtcEvent(const std::string& json)
         cJSON* inner_type = inner ? cJSON_GetObjectItem(inner, "type") : nullptr;
         if (cJSON_IsString(inner_type) && inner_type->valuestring) {
             const std::string itype = inner_type->valuestring;
+            if (itype.find(".delta") == std::string::npos) {
+                ESP_LOGI(TAG, "Live response.event: %s", itype.c_str());
+            }
             TouchLiveActivity();
             if (itype == "response.created" || itype == "response.in_progress") {
                 live_rtc_delegation_active_ = true;
@@ -1630,6 +1633,21 @@ void OpenaiProtocol::CheckLiveWebRtcState()
 
     auto& audio_svc = Application::GetInstance().GetAudioService();
     const bool playback_idle = audio_svc.IsPlaybackIdle();
+    {
+        static int64_t last_state_log_us = 0;
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - last_state_log_us >= 1000000) {
+            last_state_log_us = now_us;
+            ESP_LOGI(TAG,
+                     "Live state: speaking=%d done=%d deleg=%d user=%d busy=%d idle=%d "
+                     "recent=%d frames=%u",
+                     (int)live_rtc_speaking_.load(), (int)live_rtc_response_done_.load(),
+                     (int)live_rtc_delegation_active_.load(), (int)live_rtc_user_speaking_.load(),
+                     (int)live_rtc_tool_busy_.load(), (int)playback_idle,
+                     (int)client->IsPlaybackRecentlyActive(1500000),
+                     (unsigned)client->OutputFrames());
+        }
+    }
     if (live_rtc_speaking_.load()) {
         if (live_rtc_response_done_.load() && playback_idle && !client->IsPlaybackRecentlyActive(150000)) {
             EndLiveSpeaking(true);
