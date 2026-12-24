@@ -51,16 +51,6 @@ std::string json_to_string(cJSON* root)
     return out;
 }
 
-void LogHeap(const char* stage)
-{
-    ESP_LOGI(TAG, "Heap %s: int_free=%u int_largest=%u int_min=%u dma_free=%u psram_free=%u", stage,
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
-}
-
 void ThreadScheduler(const char* name, media_lib_thread_cfg_t* cfg)
 {
     if (strcmp(name, "pc_task") == 0) {
@@ -168,7 +158,6 @@ void LiveWebRtcClient::MarkFailed(const std::string& error)
     }
     if (!was_failed) {
         ESP_LOGE(TAG, "%s", error.c_str());
-        LogHeap("mark_failed");
     }
     SetStatusBit(kFailed);
 }
@@ -246,7 +235,6 @@ bool LiveWebRtcClient::Start(const std::string& api_key, const std::string& base
         ESP_LOGE(TAG, "Failed to create live_rtc task");
         return false;
     }
-    LogHeap("live_rtc_started");
     return true;
 }
 
@@ -413,7 +401,6 @@ int LiveWebRtcClient::CustomData(esp_webrtc_custom_data_via_t via, uint8_t* data
         contains("\"session.updated\"")) {
         if (!self->session_started_.exchange(true)) {
             ESP_LOGI(TAG, "GPT-Live WebRTC session started");
-            LogHeap("session_started_dc");
         }
         self->SetStatusBit(kStarted);
     }
@@ -433,7 +420,6 @@ int LiveWebRtcClient::WebrtcEvent(esp_webrtc_event_t* event, void* ctx)
         return 0;
     }
     ESP_LOGI(TAG, "WebRTC transport event %d", static_cast<int>(event->type));
-    LogHeap("webrtc_event");
     switch (event->type) {
         case ESP_WEBRTC_EVENT_DATA_CHANNEL_CONNECTED: {
             ESP_LOGI(TAG, "Data channel connected, creating oai-events channel");
@@ -632,30 +618,15 @@ int LiveWebRtcClient::RenderWrite(audio_render_handle_t render,
     const int64_t now_us = esp_timer_get_time();
     if (audible) {
         self->last_output_us_.store(now_us);
-    }
-    const bool first_render = !self->have_rendered_audio_.exchange(true);
-    if (first_render) {
-        LogHeap("first_render_write");
-    }
-    if (audible) {
         self->output_started_flag_.store(true);
     }
-    const uint32_t frame_index = self->output_frames_.fetch_add(1) + 1;
+    self->have_rendered_audio_.store(true);
+    self->output_frames_.fetch_add(1);
 
     std::vector<int16_t> pcm(samples);
     std::memcpy(pcm.data(), frame->data, samples * sizeof(int16_t));
     auto& audio_svc = Application::GetInstance().GetAudioService();
-    const bool psram_before = first_render && heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
     audio_svc.PushPcmToPlaybackQueue(std::move(pcm), kCaptureRate, false);
-    if (first_render) {
-        const bool psram_after = heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true);
-        ESP_LOGI(TAG, "RenderWrite first: in=%u peak=%d psram_ok=%d->%d",
-                 static_cast<unsigned>(samples), static_cast<int>(peak),
-                 static_cast<int>(psram_before), static_cast<int>(psram_after));
-    } else if (frame_index == 250) {
-        ESP_LOGI(TAG, "ARender stack high-water mark after 250 frames: %u words",
-                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
-    }
     return 0;
 }
 
@@ -785,7 +756,6 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
                                        int& status, std::string& out_error)
 {
     std::string url = base_url_ + "/live/sessions";
-    LogHeap("http_before_init");
     esp_http_client_config_t config = {};
     config.url                      = url.c_str();
     config.method                   = HTTP_METHOD_POST;
@@ -797,7 +767,6 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         out_error = "HTTP init failed";
         return false;
     }
-    LogHeap("http_after_init");
     std::string auth_header = "Bearer " + api_key_;
     esp_http_client_set_header(client, "Authorization", auth_header.c_str());
     esp_http_client_set_header(client, "Content-Type", "application/json");
@@ -807,7 +776,6 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         esp_http_client_cleanup(client);
         return false;
     }
-    LogHeap("http_after_open");
     size_t sent = 0;
     while (sent < body.size()) {
         int written = esp_http_client_write(client, body.data() + sent,
@@ -820,10 +788,8 @@ bool LiveWebRtcClient::PostSessionJson(const std::string& body, std::string& res
         }
         sent += static_cast<size_t>(written);
     }
-    LogHeap("http_before_headers");
     esp_http_client_fetch_headers(client);
     status = esp_http_client_get_status_code(client);
-    LogHeap("http_after_headers");
     response.clear();
     char buf[2048];
     while (true) {
@@ -944,14 +910,11 @@ void LiveWebRtcClient::ControlTask()
         .stop      = &LiveWebRtcClient::SignalStop,
     };
     bool audio_ready          = false;
-    int64_t next_heap_log_us  = 0;
-    LogHeap("control_task_entry");
     if (!SetupAudio()) {
         MarkFailed("Audio pipeline setup failed");
         goto finish;
     }
     audio_ready = true;
-    LogHeap("audio_setup_done");
     {
         peer_default_cfg_                            = {};
         peer_default_cfg_.agent_recv_timeout         = 500;
@@ -994,7 +957,6 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("esp_webrtc_open failed");
             goto finish;
         }
-        LogHeap("webrtc_open");
         esp_webrtc_media_provider_t provider = {};
         provider.capture                     = capture_;
         provider.player                      = player_;
@@ -1004,7 +966,6 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("WebRTC media provider setup failed");
             goto finish;
         }
-        LogHeap("webrtc_media_provider");
         err = esp_webrtc_set_event_handler(rtc_, &LiveWebRtcClient::WebrtcEvent, this);
         if (err) {
             ESP_LOGE(TAG, "esp_webrtc_set_event_handler failed: %d", err);
@@ -1017,16 +978,10 @@ void LiveWebRtcClient::ControlTask()
             MarkFailed("esp_webrtc_start failed");
             goto finish;
         }
-        LogHeap("webrtc_started");
         ESP_LOGI(TAG, "WebRTC started, waiting for SDP offer");
     }
 
-    next_heap_log_us = esp_timer_get_time() + 5000000;
     while (!stop_requested_.load()) {
-        if (esp_timer_get_time() >= next_heap_log_us) {
-            LogHeap("loop");
-            next_heap_log_us = esp_timer_get_time() + 5000000;
-        }
         std::string offer;
         bool has_offer = false;
         {
@@ -1040,11 +995,9 @@ void LiveWebRtcClient::ControlTask()
         if (has_offer) {
             ESP_LOGI(TAG, "SDP offer ready (%u bytes), creating GPT-Live WebRTC session",
                      static_cast<unsigned>(offer.size()));
-            LogHeap("before_handle_offer");
             if (!HandleOffer(offer)) {
                 break;
             }
-            LogHeap("after_handle_offer");
         }
         if (data_channel_open_.load() && rtc_) {
             std::vector<OutgoingMessage> messages;

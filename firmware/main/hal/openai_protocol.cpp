@@ -468,7 +468,8 @@ bool match_wake_word(const std::string& transcript, const std::string& wake_word
     // "facetime channel" is a frequent Whisper hallucination of "StackChan".
     for (const char* c :
          {"stackchan", "stack chan", "stack chin", "stack shan", "stack chen", "stackchon",
-          "stack chann", "stack channel", "stacked chan", "facetime channel", "face time channel",
+          "stack chann", "stack channel", "stacked chan", "shtabkhan", "shtab khan", "stabkhan",
+          "stack khan", "stackcan", "facetime channel", "face time channel",
           "face time chan", "hi stackchan", "hey stackchan", "ok stackchan", "okay stackchan",
           "hey stack channel", "hey facetime channel"}) {
         add_cand(c);
@@ -1412,9 +1413,6 @@ void OpenaiProtocol::HandleLiveWebRtcEvent(const std::string& json)
         return;
     }
     const std::string type = type_item->valuestring;
-    if (type.find(".delta") == std::string::npos) {
-        ESP_LOGI(TAG, "Live event: %s", type.c_str());
-    }
 
     auto append_transcript = [](std::string& target, cJSON* delta) {
         if (cJSON_IsString(delta) && delta->valuestring) {
@@ -1510,9 +1508,6 @@ void OpenaiProtocol::HandleLiveWebRtcEvent(const std::string& json)
         cJSON* inner_type = inner ? cJSON_GetObjectItem(inner, "type") : nullptr;
         if (cJSON_IsString(inner_type) && inner_type->valuestring) {
             const std::string itype = inner_type->valuestring;
-            if (itype.find(".delta") == std::string::npos) {
-                ESP_LOGI(TAG, "Live response.event: %s", itype.c_str());
-            }
             TouchLiveActivity();
             if (itype == "response.created" || itype == "response.in_progress") {
                 live_rtc_delegation_active_ = true;
@@ -1631,23 +1626,6 @@ void OpenaiProtocol::CheckLiveWebRtcState()
         BeginLiveSpeaking();
     }
 
-    auto& audio_svc = Application::GetInstance().GetAudioService();
-    const bool playback_idle = audio_svc.IsPlaybackIdle();
-    {
-        static int64_t last_state_log_us = 0;
-        const int64_t now_us = esp_timer_get_time();
-        if (now_us - last_state_log_us >= 1000000) {
-            last_state_log_us = now_us;
-            ESP_LOGI(TAG,
-                     "Live state: speaking=%d done=%d deleg=%d user=%d busy=%d idle=%d "
-                     "recent=%d frames=%u",
-                     (int)live_rtc_speaking_.load(), (int)live_rtc_response_done_.load(),
-                     (int)live_rtc_delegation_active_.load(), (int)live_rtc_user_speaking_.load(),
-                     (int)live_rtc_tool_busy_.load(), (int)playback_idle,
-                     (int)client->IsPlaybackRecentlyActive(1500000),
-                     (unsigned)client->OutputFrames());
-        }
-    }
     if (live_rtc_speaking_.load()) {
         // Server audio is a continuous stream with long silence gaps; finish
         // the turn when no audible frame has arrived for 1.2 seconds. Do not
