@@ -223,10 +223,10 @@ bool LiveWebRtcClient::Start(const std::string& api_key, const std::string& base
     // not touch flash, so its stack can live in PSRAM and leave internal RAM
     // for lwIP, DMA and TLS bookkeeping.
     BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
-        &LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 10, &task_, 1,
+        &LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 6, &task_, 1,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (created != pdPASS) {
-        created = xTaskCreatePinnedToCore(&LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 10, &task_, 1);
+        created = xTaskCreatePinnedToCore(&LiveWebRtcClient::TaskEntry, "live_rtc", 12288, this, 6, &task_, 1);
     }
     if (created != pdPASS) {
         running_     = false;

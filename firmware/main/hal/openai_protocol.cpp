@@ -721,7 +721,7 @@ bool OpenaiProtocol::Start()
                     self->worker_task_ = nullptr;
                     vTaskDelete(nullptr);
                 },
-                "openai_worker", kWorkerStackSize, this, 9, worker_task_stack_, worker_task_buffer_, 1);
+                "openai_worker", kWorkerStackSize, this, 4, worker_task_stack_, worker_task_buffer_, 1);
         }
         if (worker_task_ == nullptr) {
             ESP_LOGE(TAG, "Failed to create openai_worker task in internal SRAM!");
