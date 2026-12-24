@@ -144,6 +144,46 @@ def fetch_dependencies():
                 )
                 with open(manifest_path, "w", encoding="utf-8") as manifest_file:
                     manifest_file.write(manifest_text)
+            # Register the signaling wrapper and impl before impl->start().
+            # Our live signaling invokes on_connected synchronously inside
+            # start(); without this fix esp_webrtc's pc_on_msg runs while
+            # rtc->signaling is still NULL, so sending the SDP offer fails.
+            if component == "esp_webrtc":
+                signaling_path = os.path.join(destination, "src", "esp_peer_signaling.c")
+                with open(signaling_path, "r", encoding="utf-8") as signaling_file:
+                    signaling_text = signaling_file.read()
+                old_signaling = """    signaling_wrapper_t *sig = calloc(1, sizeof(signaling_wrapper_t));
+    if (sig == NULL) {
+        return ESP_PEER_ERR_NO_MEM;
+    }
+    int ret = impl->start(cfg, &sig->sig_handle);
+    if (ret != ESP_PEER_ERR_NONE) {
+        free(sig);
+        return ret;
+    }
+    sig->impl = *impl;
+    *handle = sig;
+    return ret;"""
+                new_signaling = """    signaling_wrapper_t *sig = calloc(1, sizeof(signaling_wrapper_t));
+    if (sig == NULL) {
+        return ESP_PEER_ERR_NO_MEM;
+    }
+    sig->impl = *impl;
+    *handle = sig;
+    int ret = impl->start(cfg, &sig->sig_handle);
+    if (ret != ESP_PEER_ERR_NONE) {
+        *handle = NULL;
+        free(sig);
+        return ret;
+    }
+    return ret;"""
+                if old_signaling not in signaling_text:
+                    raise RuntimeError(
+                        "esp_peer_signaling.c changed; cannot apply signaling pre-registration patch"
+                    )
+                signaling_text = signaling_text.replace(old_signaling, new_signaling)
+                with open(signaling_path, "w", encoding="utf-8") as signaling_file:
+                    signaling_file.write(signaling_text)
     for name, url in COMPONENT_ARCHIVES:
         fetch_component_archive(name, url)
 
