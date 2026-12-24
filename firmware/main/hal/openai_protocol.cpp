@@ -1275,17 +1275,11 @@ bool OpenaiProtocol::StartLiveWebRtc(std::string& out_error)
     }
     ESP_LOGI(TAG, "Connecting GPT-Live WebRTC: %s/live/sessions", cfg.baseUrl.c_str());
     live_webrtc_active_ = true;
-    if (!raw->WaitStarted(15000)) {
-        out_error = raw->LastError();
-        if (out_error.empty()) {
-            out_error = "GPT-Live WebRTC session startup timeout";
-        }
-        ESP_LOGE(TAG, "GPT-Live WebRTC startup failed: %s", out_error.c_str());
-        StopLiveWebRtc();
-        return false;
-    }
+    // Do not block the main/application task on session.started: the control
+    // task queues the DataChannel event and CheckLiveWebRtcState reports
+    // transport failures. Blocking here starved the main task under audio load.
     TouchLiveActivity();
-    ESP_LOGI(TAG, "GPT-Live WebRTC session ready (server VAD active)");
+    ESP_LOGI(TAG, "GPT-Live WebRTC transport started; waiting for session.started");
     return true;
 }
 

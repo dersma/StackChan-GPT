@@ -231,10 +231,39 @@ index c1832b4f..720bee4b 100644
      // decode queue. Both queues must share this capacity so swap() is valid.
      static constexpr size_t kAudioTestingPacketCapacity =
 diff --git a/main/audio/engines/afe_audio_engine.cc b/main/audio/engines/afe_audio_engine.cc
-index 9af2c67a..1dd165e4 100644
+index 9af2c67a..3f8c5ba4 100644
 --- a/main/audio/engines/afe_audio_engine.cc
 +++ b/main/audio/engines/afe_audio_engine.cc
-@@ -220,14 +220,16 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+@@ -21,6 +21,10 @@ static constexpr bool kUseAfeForVoiceProcessing = true;
+ static constexpr bool kUseAfeForVoiceProcessing = false;
+ #endif
+ 
++// GPT-Live runs without barge-in and mutes capture during playback, so local
++// AEC is not required; disabling it leaves CPU headroom for WebRTC/TLS.
++static constexpr bool kEnableLocalAec = false;
++
+ AfeAudioEngine::AfeAudioEngine() { event_group_ = xEventGroupCreate(); }
+ 
+ AfeAudioEngine::~AfeAudioEngine() {
+@@ -147,7 +151,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+         return false;
+     }
+ 
+-    afe_config->aec_init = codec_->input_reference();
++    afe_config->aec_init = kEnableLocalAec && codec_->input_reference();
+     afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+     // Milder NLP than VERYAGGR so soft near-field speech survives when AEC is later enabled.
+     afe_config->aec_nlp_level = AEC_NLP_LEVEL_AGGR;
+@@ -199,7 +203,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+     if (wake_detector_ == WakeDetector::kWakeNet) {
+         afe_iface_->disable_wakenet(afe_data_);
+     }
+-    if (codec_->input_reference()) {
++    if (kEnableLocalAec && codec_->input_reference()) {
+         afe_iface_->disable_aec(afe_data_);
+     }
+     afe_iface_->print_pipeline(afe_data_);
+@@ -220,14 +224,16 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
          return false;
      }
  
@@ -254,3 +283,12 @@ index 9af2c67a..1dd165e4 100644
      if (processing_task_ == nullptr) {
          ESP_LOGE(TAG, "Failed to create AFE processing task, internal free=%u largest=%u",
                   heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+@@ -382,7 +388,7 @@ void AfeAudioEngine::ApplyAfeControls() {
+             afe_iface_->disable_wakenet(afe_data_);
+         }
+     }
+-    if (codec_->input_reference()) {
++    if (kEnableLocalAec && codec_->input_reference()) {
+         const bool enable_aec = (bits & kWakeWordEnabled) ||
+                                 (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
+         if (enable_aec) {
